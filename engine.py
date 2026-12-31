@@ -1698,6 +1698,7 @@ def fetch_buffett_fundamentals(
     current_ratio = None
     op_cf_pos = None
     cash_ratio_str = "--"
+    peg_ratio = None
     target_price = None
     safety_margin_pct = None
     try:
@@ -1706,6 +1707,7 @@ def fetch_buffett_fundamentals(
         info = yf.Ticker(sym).info or {}
         pe = _clean_num(info.get("trailingPE") or info.get("forwardPE"), 1)
         pb = _clean_num(info.get("priceToBook"), 2)
+        peg_ratio = _clean_num(info.get("pegRatio") or info.get("trailingPegRatio"), 2)
         raw_roe = info.get("returnOnEquity")
         if raw_roe is not None:
             roe_pct = _clean_num(float(raw_roe) * 100.0, 1)
@@ -1798,6 +1800,14 @@ def fetch_buffett_fundamentals(
         score += 6
         checks.append({"label": "高息現金流保護", "pass": True, "val": f"{div_yield_pct:.2f}%"})
 
+    if peg_ratio is not None and peg_ratio > 0:
+        if peg_ratio <= 1.2:
+            score += 6
+            checks.append({"label": "PEG 成長低估 (≤1.2)", "pass": True, "val": f"{peg_ratio}"})
+        elif peg_ratio >= 2.5:
+            score -= 5
+            checks.append({"label": "PEG 成長溢價偏高", "pass": False, "val": f"{peg_ratio}"})
+
     if de_ratio is not None and de_ratio > 180:
         score -= 7
         checks.append({"label": "負債比率偏高", "pass": False, "val": f"{de_ratio}%"})
@@ -1831,6 +1841,7 @@ def fetch_buffett_fundamentals(
         "current_ratio": current_ratio,
         "cash_to_debt_label": cash_ratio_str,
         "operating_cashflow_pos": op_cf_pos,
+        "peg_ratio": peg_ratio,
         "target_price": target_price,
         "safety_margin_pct": safety_margin_pct,
         "summary": summary,
@@ -2172,6 +2183,208 @@ def compute_sepa_vcp_and_aiba(daily_df: pd.DataFrame, market: str = "US") -> Dic
         "nine_bar_count": streak,
         "nine_bar_above": above_now,
         "nine_bar_note": nine_note,
+    }
+
+
+# ---------------------------------------------------------------------------
+# New Batch 7 Book Modules:
+# 16) 《纏論解析》K線包含處理 → 頂/底分型 → 纏論中樞 (ZG/ZD) → MACD 面積背馳 & 1B/3B/1S/3S 買賣點
+# 17) 《華爾街幽靈的禮物》幽靈三條鐵律 (規則1快平 / 規則3爆量3日不過高套現) + 《股票作手回憶錄》最小阻力關鍵點
+# ---------------------------------------------------------------------------
+def compute_chan_and_ghost(daily_df: pd.DataFrame) -> Dict[str, Any]:
+    """Chan Theory (分型/中樞ZG-ZD/MACD面積背馳/1B-3B-1S-3S) + Ghost's Gift Rules + Livermore Pivot."""
+    n = len(daily_df)
+    if n < 45:
+        return {
+            "available": False,
+            "zg": None,
+            "zd": None,
+            "fractal_label": "資料不足",
+            "divergence_label": "--",
+            "chan_signal": "歷史資料不足，暫無法劃分纏論中樞",
+            "chan_detail": "",
+            "ghost_rule3_warning": None,
+            "ghost_rule1_stop": None,
+            "livermore_pivot": None,
+            "ghost_summary": "--",
+        }
+
+    sub = daily_df.tail(min(100, n)).reset_index(drop=True)
+    last = sub.iloc[-1]
+    c = float(last["close"])
+
+    # 1. Chan Theory K-line containment merge (簡化標準包含處理)
+    merged: List[Dict[str, Any]] = []
+    direction = 1
+    for i in range(len(sub)):
+        h = float(sub["high"].iloc[i])
+        l = float(sub["low"].iloc[i])
+        if not merged:
+            merged.append({"idx": i, "high": h, "low": l})
+            continue
+        prev = merged[-1]
+        contained = (h <= prev["high"] and l >= prev["low"]) or (h >= prev["high"] and l <= prev["low"])
+        if contained:
+            if direction >= 0:
+                prev["high"] = max(prev["high"], h)
+                prev["low"] = max(prev["low"], l)
+            else:
+                prev["high"] = min(prev["high"], h)
+                prev["low"] = min(prev["low"], l)
+            prev["idx"] = i
+        else:
+            direction = 1 if h > prev["high"] else -1
+            merged.append({"idx": i, "high": h, "low": l})
+
+    # 2. Identify Top Fractals (頂分型) & Bottom Fractals (底分型)
+    fractals: List[Dict[str, Any]] = []
+    for i in range(1, len(merged) - 1):
+        p, cur, nx = merged[i - 1], merged[i], merged[i + 1]
+        if cur["high"] > p["high"] and cur["high"] > nx["high"] and cur["low"] > p["low"] and cur["low"] > nx["low"]:
+            fractals.append({"type": "top", "idx": cur["idx"], "price": cur["high"]})
+        elif cur["low"] < p["low"] and cur["low"] < nx["low"] and cur["high"] < p["high"] and cur["high"] < nx["high"]:
+            fractals.append({"type": "bottom", "idx": cur["idx"], "price": cur["low"]})
+
+    # Compress alternating top/bottom into strokes (筆)
+    strokes: List[Dict[str, Any]] = []
+    for fr in fractals:
+        if not strokes:
+            strokes.append(fr)
+        elif strokes[-1]["type"] == fr["type"]:
+            if (fr["type"] == "top" and fr["price"] > strokes[-1]["price"]) or (
+                fr["type"] == "bottom" and fr["price"] < strokes[-1]["price"]
+            ):
+                strokes[-1] = fr
+        else:
+            if fr["idx"] - strokes[-1]["idx"] >= 3:
+                strokes.append(fr)
+
+    latest_fr = strokes[-1] if strokes else None
+    if latest_fr:
+        fr_label = (
+            f"🟢 最新形成「底分型」（低點 {latest_fr['price']:.2f}・多方止跌信號）"
+            if latest_fr["type"] == "bottom"
+            else f"🟠 最新形成「頂分型」（高點 {latest_fr['price']:.2f}・短線遇壓信號）"
+        )
+    else:
+        fr_label = "分型醞釀中"
+
+    # 3. Compute latest Chan Hub (中樞 ZG / ZD) from last 3-4 strokes overlap
+    zg: Optional[float] = None
+    zd: Optional[float] = None
+    if len(strokes) >= 4:
+        segs = []
+        for k in range(len(strokes) - 3, len(strokes)):
+            p1, p2 = strokes[k - 1]["price"], strokes[k]["price"]
+            segs.append((min(p1, p2), max(p1, p2)))
+        cand_zd = max(s[0] for s in segs)
+        cand_zg = min(s[1] for s in segs)
+        if cand_zg > cand_zd * 1.005:
+            zg, zd = cand_zg, cand_zd
+    if zg is None or zd is None:
+        # Fallback to middle 60% consolidation range of prior 30 bars
+        mid30 = sub.iloc[-35:-5]
+        zg = float(mid30["high"].quantile(0.75))
+        zd = float(mid30["low"].quantile(0.25))
+        if zg <= zd:
+            zg = float(mid30["high"].max())
+            zd = float(mid30["low"].min())
+
+    # 4. MACD Histogram Area Divergence (纏論動力學背馳偵測)
+    macd_h = sub["macd_hist"].fillna(0.0).values
+    # Extract consecutive negative/positive histogram blocks
+    neg_blocks, pos_blocks = [], []
+    cur_sign, cur_area, cur_start = 0, 0.0, 0
+    for i, val in enumerate(macd_h):
+        sgn = 1 if val >= 0 else -1
+        if sgn != cur_sign:
+            if cur_sign == -1 and cur_area > 0:
+                neg_blocks.append((cur_start, i - 1, cur_area, float(sub["low"].iloc[cur_start:i].min())))
+            elif cur_sign == 1 and cur_area > 0:
+                pos_blocks.append((cur_start, i - 1, cur_area, float(sub["high"].iloc[cur_start:i].max())))
+            cur_sign, cur_area, cur_start = sgn, abs(float(val)), i
+        else:
+            cur_area += abs(float(val))
+    if cur_sign == -1 and cur_area > 0:
+        neg_blocks.append((cur_start, len(macd_h) - 1, cur_area, float(sub["low"].iloc[cur_start:].min())))
+    elif cur_sign == 1 and cur_area > 0:
+        pos_blocks.append((cur_start, len(macd_h) - 1, cur_area, float(sub["high"].iloc[cur_start:].max())))
+
+    bull_div = False
+    bear_div = False
+    div_label = "MACD 動能與價格同步（無明顯背馳）"
+    if len(neg_blocks) >= 2 and neg_blocks[-1][1] >= len(sub) - 8:
+        b_prev, b_now = neg_blocks[-2], neg_blocks[-1]
+        if b_now[3] <= b_prev[3] * 1.01 and b_now[2] < b_prev[2] * 0.72:
+            bull_div = True
+            div_label = "🔥 纏論底背馳（股價創低但 MACD 綠柱面積縮減 >28%・殺盤力竭）"
+    if not bull_div and len(pos_blocks) >= 2 and pos_blocks[-1][1] >= len(sub) - 8:
+        p_prev, p_now = pos_blocks[-2], pos_blocks[-1]
+        if p_now[3] >= p_prev[3] * 0.99 and p_now[2] < p_prev[2] * 0.72:
+            bear_div = True
+            div_label = "⚠️ 纏論頂背馳（股價創高但 MACD 紅柱面積萎縮 >28%・動能轉弱）"
+
+    # 5. Classify Chan 1B / 3B / 1S / 3S signals around Hub (ZG / ZD)
+    recent_lo5 = float(sub["low"].tail(5).min())
+    recent_hi5 = float(sub["high"].tail(5).max())
+    if bull_div and c < zd:
+        chan_sig = "💎 纏論第一類買點（1B・中樞下方底背馳）"
+        chan_det = f"股價位於中樞下緣 ZD（{zd:.2f}）下方且出現 MACD 面積底背馳，空頭力道衰竭，屬高賠率左側轉折觀察區！"
+    elif c > zg and recent_lo5 >= zg * 0.985 and recent_lo5 <= zg * 1.035:
+        chan_sig = "🚀 纏論第三類買點（3B・回抽不進中樞上緣 ZG）"
+        chan_det = f"突破中樞上緣 ZG（{zg:.2f}）後回踩守住不跌回中樞內，代表主力脫離震盪區、主升段確立！"
+    elif bear_div and c > zg:
+        chan_sig = "⚠️ 纏論第一類賣點（1S・中樞上方頂背馳）"
+        chan_det = f"股價在中樞上緣 ZG（{zg:.2f}）上方創高但 MACD 紅柱面積背馳萎縮，多方動能不足，宜分批落袋！"
+    elif c < zd and recent_hi5 <= zd * 1.015 and recent_hi5 >= zd * 0.965:
+        chan_sig = "🚨 纏論第三類賣點（3S・反抽不進中樞下緣 ZD）"
+        chan_det = f"跌破中樞下緣 ZD（{zd:.2f}）後反彈受阻無法回到中樞內，空頭主跌段風險極高，切勿盲目接刀！"
+    elif zd <= c <= zg:
+        chan_sig = f"📦 纏論中樞震盪區（{zd:.2f} ～ {zg:.2f}）"
+        chan_det = f"價格在纏論中樞 ZD（{zd:.2f}）與 ZG（{zg:.2f}）內來回洗盤，策略為中樞下緣低吸、上緣高拋，或等突破後出現 3B 再出手。"
+    elif c > zg:
+        chan_sig = f"🟢 脫離中樞上緣 ZG（{zg:.2f}）偏多運行"
+        chan_det = f"股價站穩纏論中樞上緣（{zg:.2f}）之上，下方中樞轉為強力支撐，留意回抽 ZG 不破的 3B 加碼點。"
+    else:
+        chan_sig = f"🔴 落於中樞下緣 ZD（{zd:.2f}）下方偏弱"
+        chan_det = f"股價在中樞下緣（{zd:.2f}）之下運行，需等待出現 MACD 底背馳（1B）或重新站回 ZD 才轉安全。"
+
+    # 6. 《華爾街幽靈的禮物》規則 1 (快錯快平) & 規則 3 (爆量後 2-3 天未過高即減碼套現) + 利弗莫爾關鍵點
+    ghost_rule3_warn = None
+    v20_s = sub["vol_ma20"]
+    for back in (2, 3, 4):
+        idx_v = len(sub) - 1 - back
+        if idx_v >= 20 and pd.notna(v20_s.iloc[idx_v]) and float(v20_s.iloc[idx_v]) > 0:
+            vr = float(sub["volume"].iloc[idx_v]) / float(v20_s.iloc[idx_v])
+            spike_hi = float(sub["high"].iloc[idx_v])
+            after_hi = float(sub["high"].iloc[idx_v + 1 :].max())
+            if vr >= 1.95 and after_hi <= spike_hi * 1.003:
+                ghost_rule3_warn = (
+                    f"👻 幽靈規則 3 套現警訊：{back} 日前爆出 {vr:.1f} 倍巨量（高點 {spike_hi:.2f}），"
+                    f"但後續 {back} 天始終無法再創高！依《華爾街幽靈的禮物》，爆量不漲常為短期見頂，建議先減半獲利了結！"
+                )
+                break
+
+    # Ghost Rule 1 quick-exit structural stop & Livermore Pivot (最小阻力突破關鍵點)
+    ghost_stop = float(sub["low"].tail(5).min()) * 0.995
+    livermore_pivot = float(sub["high"].iloc[-21:-1].max())
+    ghost_summary = (
+        f"幽靈規則 1（快錯快平）：若市場未證明你正確且跌破近 5 日轉折低點 {ghost_stop:.2f} 即果斷平倉；"
+        f"利弗莫爾最小阻力關鍵點看 {livermore_pivot:.2f}（放量站上代表阻力最小方向轉向上）。"
+    )
+
+    return {
+        "available": True,
+        "zg": _clean_num(zg, 2),
+        "zd": _clean_num(zd, 2),
+        "fractal_label": fr_label,
+        "divergence_label": div_label,
+        "chan_signal": chan_sig,
+        "chan_detail": chan_det,
+        "ghost_rule3_warning": ghost_rule3_warn,
+        "ghost_rule1_stop": _clean_num(ghost_stop, 2),
+        "livermore_pivot": _clean_num(livermore_pivot, 2),
+        "ghost_summary": ghost_summary,
     }
 
 
@@ -3461,6 +3674,7 @@ def analyze_symbol(
     vol_profile_info = compute_volume_profile_and_tidal(daily_ref_df)
     darvas_info = compute_darvas_and_turtle(daily_ref_df)
     sepa_aiba_info = compute_sepa_vcp_and_aiba(daily_ref_df, market=meta_item.get("market", "US"))
+    chan_ghost_info = compute_chan_and_ghost(daily_ref_df)
     buffett_info = fetch_buffett_fundamentals(
         sym,
         market=meta_item.get("market", "US"),
@@ -3558,6 +3772,7 @@ def analyze_symbol(
             "volume_profile": vol_profile_info,
             "darvas": darvas_info,
             "sepa_aiba": sepa_aiba_info,
+            "chan_ghost": chan_ghost_info,
             "buffett": buffett_info,
             "news": news_info,
         },
