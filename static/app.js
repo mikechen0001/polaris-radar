@@ -32,6 +32,7 @@ const state = {
     mainForce: true,
     poc: true,
     darvas: false,
+    chan: false,
   },
   showNewsOrig: true,
   subchartCount: 2,
@@ -410,6 +411,7 @@ function bindEvents() {
     ["togMainForce", "mainForce"],
     ["togPoc", "poc"],
     ["togDarvas", "darvas"],
+    ["togChan", "chan"],
   ];
   toggleMap.forEach(([id, key]) => {
     const el = document.getElementById(id);
@@ -1215,6 +1217,39 @@ function renderAnalysis(data) {
   const aibaNote = document.getElementById("aibaNineNote");
   if (aibaNote) aibaNote.textContent = sa.nine_bar_note || "--";
 
+  // Batch 7 Book Modules: Chan Theory (纏論) + Ghost's Gift + Livermore Pivot
+  const cg = books.chan_ghost || {};
+  const chanBadge = document.getElementById("chanSigBadge");
+  if (chanBadge) chanBadge.textContent = cg.chan_signal || "--";
+  const g3El = document.getElementById("ghostRule3Alert");
+  if (g3El) {
+    if (cg.ghost_rule3_warning) {
+      g3El.textContent = cg.ghost_rule3_warning;
+      g3El.classList.remove("hidden");
+    } else {
+      g3El.classList.add("hidden");
+    }
+  }
+  const chanKeys = document.getElementById("chanKeyLevels");
+  if (chanKeys) {
+    chanKeys.innerHTML = cg.available
+      ? [
+          `<span class="dt-chip">🔺 纏論中樞上緣 ZG <b>${fmtNum(cg.zg)}</b></span>`,
+          `<span class="dt-chip">🔻 纏論中樞下緣 ZD <b>${fmtNum(cg.zd)}</b></span>`,
+          `<span class="dt-chip">👻 幽靈規則1 快平線 <b>${fmtNum(cg.ghost_rule1_stop)}</b></span>`,
+          `<span class="dt-chip">🎯 利弗莫爾突破關鍵點 <b>${fmtNum(cg.livermore_pivot)}</b></span>`,
+        ].join("")
+      : `<span class="muted-text" style="font-size:12px;">資料不足</span>`;
+  }
+  const chanDet = document.getElementById("chanDetailText");
+  if (chanDet) chanDet.textContent = cg.chan_detail || "--";
+  const chanTags = document.getElementById("chanMetaTags");
+  if (chanTags) {
+    chanTags.innerHTML = `<span>${cg.fractal_label || "--"}</span><span>📊 ${cg.divergence_label || "--"}</span>`;
+  }
+  const ghostSum = document.getElementById("ghostSummaryText");
+  if (ghostSum) ghostSum.textContent = cg.ghost_summary || "--";
+
   // Pre-fill Risk Position Calculator with active stock
   const rcCurrEl = document.getElementById("rcCurrLabel");
   if (rcCurrEl) {
@@ -1593,6 +1628,27 @@ function renderCharts(data) {
         lineWidth: 1.6,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         title: "達瓦斯箱底",
+      });
+    }
+  }
+
+  // Mode E: 🔮 纏論中樞 (Chan Theory Hub ZG / ZD from 《纏論解析》)
+  const cgPlot = data.books && data.books.chan_ghost;
+  if (state.toggles.chan && cgPlot && cgPlot.available) {
+    if (cgPlot.zg) {
+      addLineUnique(cgPlot.zg, {
+        color: "#22d3ee",
+        lineWidth: 1.6,
+        lineStyle: LightweightCharts.LineStyle.Solid,
+        title: "纏論ZG",
+      });
+    }
+    if (cgPlot.zd) {
+      addLineUnique(cgPlot.zd, {
+        color: "#06b6d4",
+        lineWidth: 1.6,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        title: "纏論ZD",
       });
     }
   }
@@ -2744,6 +2800,24 @@ function recalcTfsa() {
       <div class="t5-bar-track" style="margin-top:6px;height:8px;">
         <div class="t5-bar-fill" style="width:${assetPct.toFixed(1)}%"></div>
       </div>`;
+  }
+
+  // 《大分散》72法則資產翻倍 ＋ 《槓桿ETF投資法》50正2 / 2x ETF 曝險配置換算
+  const levBox = document.getElementById("tfsaLevBox");
+  if (levBox) {
+    const totalAnnualPct = Math.max(0.1, yieldPct * (isCa && usWithhold ? 0.85 : 1.0) + growthPct);
+    const doubleYrs = 72.0 / totalAnnualPct;
+    const refCap = Math.max(initial, isCa ? 10000 : 100000);
+    const halfLev = refCap * 0.5;
+    const halfCash = refCap * 0.5;
+    levBox.innerHTML = `
+      <div class="book-box-top">
+        <span>📐 《大分散》72 法則翻倍 ＋ ⚡ 《槓桿ETF投資法》50正2 曝險配置換算</span>
+        <strong class="pill-muted">年化 ${totalAnnualPct.toFixed(1)}% → 約 ${doubleYrs.toFixed(1)} 年本金翻倍</strong>
+      </div>
+      <p class="book-box-text">
+        依 50正2 / 2x ETF 曝險公式：若本金 <b>${fmtMoney(refCap, cur)}</b> 目標 <b>100% 股市曝險</b>，除全買 1x 原型 ETF 外，進階方案可用 <b>50%（${fmtMoney(halfLev, cur)}）配置 2x 槓桿 ETF</b>（如 ${isCa ? "SSO / QLD" : "00631L 台灣50正2"}）＋保留 <b>50%（${fmtMoney(halfCash, cur)}）現金／債券安全墊</b>！⚠️ 提醒：槓桿 ETF 具波動耗損，新手務必先看懂每日平衡機制並嚴守 200MA 防禦，切勿 100% 滿倉正2。
+      </p>`;
   }
 
   document.getElementById("tfsaKpiGrid").innerHTML = kpis

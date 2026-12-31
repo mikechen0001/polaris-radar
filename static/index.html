@@ -194,6 +194,7 @@
                 <button id="togMainForce" class="tb-toggle active" title="《用兩個指標破解主力思維》多空趨勢線(vs大盤) × 20日主力脈動線">🎯 主力雙線</button>
                 <button id="togPoc" class="tb-toggle active" title="《我靠交易賺大錢》價量分布 POC 最大籌碼核心價與 70% 價值區">📊 POC籌碼</button>
                 <button id="togDarvas" class="tb-toggle" title="《我如何在股市賺到200萬美元》達瓦斯箱頂與箱底移動停損線">📦 達瓦斯箱</button>
+                <button id="togChan" class="tb-toggle" title="《纏論解析》纏論中樞上緣 ZG 與中樞下緣 ZD">🔮 纏論中樞</button>
                 <button id="subchartModeBtn" class="tb-toggle active" title="切換顯示 2 個、1 個或 0 個量能/乾坤副圖">📊 副圖:2</button>
               </div>
             </div>
@@ -582,6 +583,30 @@
             </div>
           </div>
 
+          <!-- Batch 7 Book Modules: Chan Theory (纏論中樞/背馳/1B-3B) + Ghost's Gift Rules + Livermore Pivot -->
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-header">
+              <h3>🔮 纏論中樞 (ZG/ZD・MACD背馳) × 👻 華爾街幽靈鐵律 &amp; 利弗莫爾關鍵點</h3>
+              <span id="chanSigBadge" class="pill-gold">--</span>
+            </div>
+            <p class="muted-text" style="font-size:12px;margin-bottom:8px;">
+              整合《纏論解析》（K線包含→分型→中樞 ZG/ZD→MACD面積背馳 1B/3B）、《華爾街幽靈的禮物》三條鐵律與《股票作手回憶錄》最小阻力關鍵點。
+            </p>
+            <div id="ghostRule3Alert" class="tfsa-warn-line hidden" style="margin-bottom:8px;"></div>
+            <div id="chanKeyLevels" class="dt-levels-row"></div>
+            <div class="two-col-grid" style="margin-top:8px;margin-bottom:0;">
+              <div class="book-box">
+                <div class="book-box-top"><span>🔮 纏論結構與動力學背馳判讀</span></div>
+                <p id="chanDetailText" class="book-box-text">--</p>
+                <div id="chanMetaTags" class="book-mini-row" style="margin-top:6px;margin-bottom:0;"></div>
+              </div>
+              <div class="book-box">
+                <div class="book-box-top"><span>👻 幽靈規則 1 (快錯快平) × 利弗莫爾最小阻力關鍵點</span></div>
+                <p id="ghostSummaryText" class="book-box-text">--</p>
+              </div>
+            </div>
+          </div>
+
           <!-- Dividend Yield & TFSA Tax Quick Card -->
           <div class="card dividend-card">
             <div class="card-header">
@@ -828,8 +853,9 @@
           </div>
 
           <div class="tfsa-results-panel">
-            <!-- 《財務自由加速計畫》FIRE 4% Rule Countdown Banner -->
+            <!-- 《財務自由加速計畫》FIRE 4% Rule + 《大分散》72法則 + 《槓桿ETF投資法》50正2曝險換算 -->
             <div id="tfsaFireBox" class="fire-box"></div>
+            <div id="tfsaLevBox" class="book-box" style="margin-bottom:12px;"></div>
             <div id="tfsaKpiGrid" class="kpi-grid"></div>
 
             <div class="subchart-header">
