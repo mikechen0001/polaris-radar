@@ -176,8 +176,31 @@ async function init() {
   populateSymbolSelects();
   initTfsaControls();
   loadMarketRegimes();
+  loadSidebarQuotes();
   await loadAnalysis(state.activeSymbol);
   renderPaperView();
+}
+
+async function loadSidebarQuotes() {
+  try {
+    const syms = allCatalogItems().map((x) => x.symbol).join(",");
+    if (!syms) return;
+    const res = await fetch(`/api/quotes?symbols=${encodeURIComponent(syms)}`);
+    const data = await res.json();
+    if (!res.ok || !data.quotes) return;
+    for (const [sym, q] of Object.entries(data.quotes)) {
+      const existing = state.latestPrices[sym] || {};
+      state.latestPrices[sym] = {
+        ...existing,
+        price: q.price,
+        change_pct: q.change_pct,
+        currency: q.currency || existing.currency,
+      };
+    }
+    renderSidebar();
+  } catch {
+    // Silent background fetch; individual prices still populate on click
+  }
 }
 
 async function loadMarketRegimes() {
@@ -235,6 +258,7 @@ function bindEvents() {
     state.naColors = !state.naColors;
     localStorage.setItem("mt_na_colors", state.naColors ? "1" : "0");
     applyThemePreferences();
+    renderSidebar();
     if (state.currentAnalysis) renderAnalysis(state.currentAnalysis);
     if (state.wlItems.length) renderWatchlistGrid();
   });
@@ -621,28 +645,50 @@ function renderSidebar() {
   const items = allCatalogItems().filter((it) => {
     if (state.sidebarCat === "all") return true;
     if (state.sidebarCat === "fav") return state.favorites.includes(it.symbol);
+    if (state.sidebarCat === "p_1_10") {
+      const p = state.latestPrices[it.symbol]?.price;
+      return p !== null && p !== undefined && Number(p) >= 1 && Number(p) <= 10;
+    }
+    if (state.sidebarCat === "p_20_50") {
+      const p = state.latestPrices[it.symbol]?.price;
+      return p !== null && p !== undefined && Number(p) >= 20 && Number(p) <= 50;
+    }
     return it.category === state.sidebarCat;
   });
 
   document.getElementById("sidebarCount").textContent = `${items.length} 檔`;
   const container = document.getElementById("sidebarList");
   if (!items.length) {
-    container.innerHTML = `<div class="muted-text" style="padding:12px;">尚無符合條件的標的</div>`;
+    container.innerHTML = `<div class="muted-text" style="padding:12px;">${
+      state.sidebarCat.startsWith("p_") ? "價格載入中或無符合此價位的標的..." : "尚無符合條件的標的"
+    }</div>`;
     return;
   }
 
   container.innerHTML = items
     .map((it) => {
-      const flag = it.market === "CA" ? "🇨🇦" : it.market === "TW" ? "🇹🇼" : "🌐";
+      const flag = it.market === "CA" ? "🇨🇦" : it.market === "TW" ? "🇹🇼" : "🇺🇸";
       const isFav = state.favorites.includes(it.symbol) ? "★ " : "";
       const activeCls = it.symbol === state.activeSymbol ? "active" : "";
+      const q = state.latestPrices[it.symbol];
+      let priceHtml = `<span class="sr-cur">${it.currency} --</span>`;
+      if (q && q.price !== null && q.price !== undefined) {
+        const curPrefix = it.currency === "TWD" ? "NT$" : "$";
+        const digits = it.currency === "TWD" && Number(q.price) >= 100 ? 1 : 2;
+        const hasChg = q.change_pct !== null && q.change_pct !== undefined;
+        const isUp = Number(q.change_pct || 0) >= 0;
+        const chgHtml = hasChg
+          ? `<div class="sr-chg ${isUp ? "price-up" : "price-down"}">${isUp ? "+" : ""}${fmtNum(q.change_pct, 2)}%</div>`
+          : `<div class="sr-cur">${it.currency}</div>`;
+        priceHtml = `<div class="sr-price">${curPrefix}${fmtNum(q.price, digits)}</div>${chgHtml}`;
+      }
       return `
         <div class="stock-row ${activeCls}" data-sym="${it.symbol}">
-          <div>
+          <div class="sr-left">
             <div class="sr-name">${flag} ${isFav}${it.short_name || it.name}</div>
-            <div class="sr-sym">${it.symbol}</div>
+            <div class="sr-sym">${it.symbol} · ${it.currency}</div>
           </div>
-          <span class="sr-cur">${it.currency}</span>
+          <div class="sr-right">${priceHtml}</div>
         </div>`;
     })
     .join("");
@@ -699,9 +745,11 @@ async function loadAnalysis(symbol) {
     state.currentAnalysis = data;
     state.latestPrices[data.meta.symbol] = {
       price: data.quote.close,
+      change_pct: data.quote.change_pct,
       currency: data.meta.currency,
       name: data.meta.name,
     };
+    renderSidebar();
     showBanner("radarStatus", "");
     renderAnalysis(data);
   } catch (err) {
@@ -1926,8 +1974,14 @@ async function loadWatchlist(forceRefresh = false) {
     if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
     state.wlItems = data.items || [];
     state.wlItems.forEach((it) => {
-      state.latestPrices[it.symbol] = { price: it.price, currency: it.currency, name: it.name };
+      state.latestPrices[it.symbol] = {
+        price: it.price,
+        change_pct: it.change_pct,
+        currency: it.currency,
+        name: it.name,
+      };
     });
+    renderSidebar();
     showBanner("watchlistStatus", "");
     renderWatchlistGrid();
   } catch (err) {
