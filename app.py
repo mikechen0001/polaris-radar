@@ -20,6 +20,7 @@ from engine import (
     analyze_symbol,
     get_daily_top5,
     get_market_regimes,
+    get_sidebar_quotes,
     run_backtest,
     scan_watchlist,
     search_symbol,
@@ -39,6 +40,19 @@ async def api_health(request: Request):
 
 async def api_catalog(request: Request):
     return JSONResponse({"items": DEFAULT_CATALOG})
+
+
+async def api_quotes(request: Request):
+    raw_symbols = request.query_params.get("symbols", "").strip()
+    if raw_symbols:
+        symbols: List[str] = [s.strip() for s in raw_symbols.split(",") if s.strip()]
+    else:
+        symbols = [item["symbol"] for item in DEFAULT_CATALOG]
+    try:
+        quotes = get_sidebar_quotes(symbols[:90])
+        return JSONResponse({"quotes": quotes})
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
 
 async def api_analyze(request: Request):
@@ -130,6 +144,7 @@ routes = [
     Route("/", index),
     Route("/api/health", api_health),
     Route("/api/catalog", api_catalog),
+    Route("/api/quotes", api_quotes),
     Route("/api/analyze", api_analyze),
     Route("/api/watchlist", api_watchlist),
     Route("/api/daily-top5", api_daily_top5),

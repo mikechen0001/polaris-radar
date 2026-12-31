@@ -247,6 +247,70 @@ def fetch_ohlcv(
     raise RuntimeError(f"無法取得 {sym} 的行情資料：{last_err}")
 
 
+def _fetch_one_quick_quote(sym: str) -> Tuple[str, Optional[Dict[str, Any]]]:
+    s = sym.upper().strip()
+    cache_key = f"qquote:{s}"
+    cached = _cache_get(cache_key, ttl_seconds=300)
+    if cached is not None:
+        return s, cached
+
+    sess = _get_http_session()
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        try:
+            resp = sess.get(
+                f"https://{host}/v8/finance/chart/{s}",
+                params={"range": "5d", "interval": "1d", "includePrePost": "false"},
+                timeout=5,
+            )
+            if resp.status_code != 200:
+                continue
+            res_list = ((resp.json().get("chart") or {}).get("result")) or []
+            if not res_list:
+                continue
+            res = res_list[0]
+            meta = res.get("meta") or {}
+            closes = [
+                float(x)
+                for x in (((res.get("indicators") or {}).get("quote") or [{}])[0].get("close") or [])
+                if x is not None and not math.isnan(float(x))
+            ]
+            price = meta.get("regularMarketPrice")
+            if price is None and closes:
+                price = closes[-1]
+            if price is None:
+                continue
+            price_f = float(price)
+            prev_c = closes[-2] if len(closes) >= 2 else meta.get("chartPreviousClose") or meta.get("previousClose") or price_f
+            prev_f = float(prev_c) if prev_c else price_f
+            chg_pct = ((price_f - prev_f) / prev_f * 100.0) if prev_f else 0.0
+            out = {
+                "symbol": s,
+                "price": _clean_num(price_f, 2),
+                "change_pct": _clean_num(chg_pct, 2),
+                "currency": str(meta.get("currency") or ""),
+            }
+            _cache_set(cache_key, out)
+            return s, out
+        except Exception:
+            continue
+    return s, None
+
+
+def get_sidebar_quotes(symbols: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Fast parallel lightweight quote fetcher for the sidebar Quick Stock List."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    clean_syms = list(dict.fromkeys(s.upper().strip() for s in symbols if s.strip()))[:90]
+    if not clean_syms:
+        return {}
+    quotes: Dict[str, Dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for sym, q in pool.map(_fetch_one_quick_quote, clean_syms):
+            if q is not None:
+                quotes[sym] = q
+    return quotes
+
+
 def search_symbol(query: str, market_hint: str = "AUTO") -> Dict[str, Any]:
     """Resolve user query (e.g. '2330', 'XEQT', 'SHOP', '台積電') into verified ticker matches."""
     candidates = candidate_symbols(query, market_hint=market_hint)
