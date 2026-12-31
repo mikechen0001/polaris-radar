@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#111a2b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="北極星看盤" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
+  <title>北極星看盤 PRO｜加拿大股票・ETF × 台股 雙市場投資助手</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body class="theme-tw-colors">
+  <!-- Top Navigation Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-logo">🧭</span>
+        <div>
+          <div class="brand-title">北極星看盤 <span class="badge-pro">PRO</span></div>
+          <div class="brand-sub">加拿大股票 / ETF × 台股・指引多空方向</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-search">
+      <div class="search-box">
+        <input id="searchInput" type="text" placeholder="搜尋代號或名稱：XEQT、VFV、RY、2330、0050、台積電..." autocomplete="off" />
+        <button id="searchBtn" class="btn-primary btn-sm">搜尋</button>
+      </div>
+      <div id="searchDropdown" class="search-dropdown hidden"></div>
+    </div>
+
+    <div class="topbar-actions">
+      <button id="colorModeBtn" class="btn-ghost btn-sm" title="切換台股紅漲綠跌或北美綠漲紅跌">
+        🇹🇼 紅漲綠跌
+      </button>
+      <button id="beginnerTipsBtn" class="btn-ghost btn-sm active" title="開關新手白話說明">
+        💬 白話模式：開
+      </button>
+      <button id="tutorialBtn" class="btn-accent btn-sm">
+        📘 新手 3 分鐘教學
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Navigation Tabs -->
+  <nav class="main-nav">
+    <button class="nav-tab active" data-view="radar">🎯 單股多空雷達</button>
+    <button class="nav-tab" data-view="top5">🏆 每日5檔精選</button>
+    <button class="nav-tab" data-view="watchlist">📋 三地自選掃描</button>
+    <button class="nav-tab" data-view="tfsa">🧮 配息與 TFSA 試算</button>
+    <button class="nav-tab" data-view="backtest">🧪 3年歷史回測</button>
+    <button class="nav-tab" data-view="paper">💰 新手模擬帳本</button>
+  </nav>
+
+  <!-- Tri-Market Regime Strip (《AI時代的量化投資入門實戰》大盤環境判斷) -->
+  <div id="marketRegimeBar" class="regime-bar">
+    <span class="regime-bar-title">🌐 三地大盤環境：</span>
+    <div id="regimePills" class="regime-pills">
+      <span class="regime-loading">偵測 TSX / S&amp;P 500 / 台股大盤多空環境中...</span>
+    </div>
+  </div>
+
+  <!-- Main Workspace -->
+  <main class="container">
+    <!-- ==================== VIEW 1: SINGLE STOCK RADAR ==================== -->
+    <section id="view-radar" class="view-section active">
+      <div class="radar-layout">
+        <!-- Left Sidebar: Dual-Market Quick Picker -->
+        <aside class="sidebar">
+          <div class="sidebar-header">
+            <h3>快速選股清單</h3>
+            <span id="sidebarCount" class="pill-muted">25 檔</span>
+          </div>
+          <div class="market-filters" id="sidebarFilters">
+            <button class="filter-chip active" data-cat="all">全部</button>
+            <button class="filter-chip" data-cat="ca_etf">🇨🇦 加股ETF</button>
+            <button class="filter-chip" data-cat="ca_stock">🇨🇦 加股</button>
+            <button class="filter-chip" data-cat="us_etf">🇺🇸 美股ETF</button>
+            <button class="filter-chip" data-cat="us_stock">🇺🇸 美股</button>
+            <button class="filter-chip" data-cat="tw_etf">🇹🇼 台股ETF</button>
+            <button class="filter-chip" data-cat="tw_stock">🇹🇼 台股</button>
+            <button class="filter-chip" data-cat="fav">⭐ 自選</button>
+          </div>
+          <div id="sidebarList" class="sidebar-list"></div>
+        </aside>
+
+        <!-- Right Main Analysis Area -->
+        <div class="main-panel">
+          <!-- Loading / Error Banner -->
+          <div id="radarStatus" class="status-banner hidden"></div>
+
+          <!-- Hero Card: Stock Header + 3-Second Unified Signal Light -->
+          <div class="hero-card">
+            <div class="hero-top">
+              <div class="hero-identity">
+                <div class="hero-badges">
+                  <span id="stockMarketBadge" class="market-badge">🇨🇦 加拿大 TSX</span>
+                  <span id="stockCategoryBadge" class="cat-badge">ETF</span>
+                  <span id="stockYieldBadge" class="yield-badge">💵 殖利率 --</span>
+                  <span id="stockDateBadge" class="date-badge">--</span>
+                </div>
+                <div class="hero-title-row">
+                  <h1 id="stockTitle">載入中...</h1>
+                  <span id="stockSymbol" class="symbol-tag">--</span>
+                  <button id="favToggleBtn" class="btn-icon" title="加入 / 移除自選收藏">☆</button>
+                </div>
+                <p id="stockBeginnerNote" class="beginner-intro beginner-only">--</p>
+              </div>
+
+              <div class="hero-price-box">
+                <div class="price-main-row">
+                  <span id="stockCurrency" class="currency-tag">CAD</span>
+                  <span id="stockPrice" class="price-big">--</span>
+                </div>
+                <div id="stockChange" class="price-change">--</div>
+                <div class="hero-quick-btns">
+                  <button id="quickTfsaBtn" class="btn-accent btn-xs">🧮 試算配息/TFSA</button>
+                  <button id="quickBuyPaperBtn" class="btn-primary btn-xs">💰 模擬買進</button>
+                  <button id="quickBacktestBtn" class="btn-ghost btn-xs">🧪 3年回測</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 3-Second Unified Verdict Banner -->
+            <div id="verdictBanner" class="verdict-banner tone-neutral">
+              <div class="verdict-main">
+                <div class="verdict-label">⚡ 3 秒統一結論燈號（綜合 5 大系統・熄滅雜訊）</div>
+                <div id="verdictTitle" class="verdict-title">分析中...</div>
+                <div id="verdictSubtitle" class="verdict-sub">正在計算長線保護、乾坤三線、量價與橫盤濾網...</div>
+              </div>
+              <div class="verdict-meta">
+                <div class="verdict-metric">
+                  <span class="vm-label">新手建議動作</span>
+                  <strong id="verdictAction">--</strong>
+                </div>
+                <div class="verdict-metric">
+                  <span class="vm-label">風險等級</span>
+                  <strong id="verdictRisk">--</strong>
+                </div>
+                <div class="verdict-metric">
+                  <span class="vm-label">乾坤力道</span>
+                  <strong id="verdictQkScore" class="qk-big">--</strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- Sideways Dual-Strategy Alert (Dec 25 Update: 橫盤避坑指南) -->
+            <div id="sidewaysAdviceBox" class="sideways-advice hidden">
+              <div class="sa-body">
+                <div id="saHeadline" class="sa-headline">⚠️ 偵測到橫盤震盪區間</div>
+                <div id="saLongTerm" class="sa-line"></div>
+                <div id="saShortTerm" class="sa-line"></div>
+              </div>
+              <button id="jumpLiquidBtn" class="btn-accent btn-xs">🔥 換看有量有價趨勢股 →</button>
+            </div>
+
+            <!-- 5-System Verification Strip -->
+            <div id="systemsGrid" class="systems-grid"></div>
+          </div>
+
+          <!-- Interactive Chart Panel -->
+          <div class="card chart-card">
+            <div class="chart-toolbar">
+              <div class="toolbar-group">
+                <span class="tb-label">週期</span>
+                <button class="tb-btn" data-interval="60m">60分K</button>
+                <button class="tb-btn active" data-interval="1d">日K</button>
+                <button class="tb-btn" data-interval="1wk">週K</button>
+                <button class="tb-btn" data-interval="1mo">月K</button>
+              </div>
+              <div class="toolbar-group">
+                <span class="tb-label">級距</span>
+                <button class="tb-btn" data-bars="60">60根</button>
+                <button class="tb-btn" data-bars="90">90根</button>
+                <button class="tb-btn" data-bars="120">120根</button>
+                <button class="tb-btn active" data-bars="180">180根</button>
+                <button class="tb-btn" data-bars="0">全歷史</button>
+                <span id="barCountBadge" class="bar-count-pill">--</span>
+              </div>
+              <div class="toolbar-group toggles">
+                <button id="togPattern" class="tb-toggle active" title="ZigZag結構、頭肩/假突破/破底翻、1倍與2倍滿足">📐 型態</button>
+                <button id="togControl" class="tb-toggle active" title="多生線、空頸線、翻多壓與去蕪存菁訊號">🧭 主控</button>
+                <button id="togMA" class="tb-toggle active">📈 均線</button>
+                <button id="togFibSup" class="tb-toggle">📐 費波支撐</button>
+                <button id="togFibReb" class="tb-toggle">📐 費波反彈</button>
+                <button id="togQkColor" class="tb-toggle">🎨 乾坤4色</button>
+                <button id="togMainForce" class="tb-toggle active" title="《用兩個指標破解主力思維》多空趨勢線(vs大盤) × 20日主力脈動線">🎯 主力雙線</button>
+                <button id="togPoc" class="tb-toggle active" title="《我靠交易賺大錢》價量分布 POC 最大籌碼核心價與 70% 價值區">📊 POC籌碼</button>
+                <button id="togDarvas" class="tb-toggle" title="《我如何在股市賺到200萬美元》達瓦斯箱頂與箱底移動停損線">📦 達瓦斯箱</button>
+                <button id="subchartModeBtn" class="tb-toggle active" title="切換顯示 2 個、1 個或 0 個量能/乾坤副圖">📊 副圖:2</button>
+              </div>
+            </div>
+
+            <!-- Live Crosshair Readout Bar -->
+            <div class="ohlc-strip" id="ohlcStrip">
+              <span>日期 <strong id="ohDate">--</strong></span>
+              <span>開 <strong id="ohOpen">--</strong></span>
+              <span>高 <strong id="ohHigh">--</strong></span>
+              <span>低 <strong id="ohLow">--</strong></span>
+              <span>收 <strong id="ohClose">--</strong></span>
+              <span>量 <strong id="ohVol">--</strong></span>
+              <span class="c-ma5">MA5 <strong id="ohMa5">--</strong></span>
+              <span class="c-ma20">月線20 <strong id="ohMa20">--</strong></span>
+              <span class="c-ma45">神秘45 <strong id="ohMa45">--</strong></span>
+              <span class="c-ma60">季線60 <strong id="ohMa60">--</strong></span>
+              <span>KD <strong id="ohKd">--</strong></span>
+            </div>
+
+            <!-- Main Price Chart with Floating Pattern Banner -->
+            <div class="main-chart-wrap">
+              <div id="chartPatternBanner" class="chart-pattern-banner hidden"></div>
+              <div id="mainChart" class="chart-box main-chart-box"></div>
+            </div>
+
+            <!-- Sub-Chart 1: Volume with 窒息量 & 止跌量 -->
+            <div id="subchartVolWrap">
+              <div class="subchart-header">
+                <div class="subchart-title">
+                  📊 成交量（量能結構）
+                  <span class="legend-dot dot-choke"></span><small>窒息量(洗盤參考)：<b id="lblChokeVol">--</b></small>
+                  <span class="legend-dot dot-stop"></span><small>止跌量(放量參考)：<b id="lblStopVol">--</b></small>
+                </div>
+                <span class="beginner-hint beginner-only">💡 量縮到「窒息量」常代表浮額洗乾淨；下跌爆量則須警戒</span>
+              </div>
+              <div id="volChart" class="chart-box sub-chart-box"></div>
+            </div>
+
+            <!-- Sub-Chart 2: 乾坤三線 (Trend / Chip / Momentum) -->
+            <div id="subchartQkWrap">
+              <div class="subchart-header">
+                <div class="subchart-title">
+                  ⚡ 乾坤三線（零軸之上偏多・之下偏空）
+                  <span class="legend-dot dot-trend"></span><small>趨勢：<b id="lblTrend">--</b></small>
+                  <span class="legend-dot dot-chip"></span><small>籌碼(OBV)：<b id="lblChip">--</b></small>
+                  <span class="legend-dot dot-mom"></span><small>動能：<b id="lblMom">--</b></small>
+                </div>
+                <span class="beginner-hint beginner-only">💡 三條線同步站上 0 軸 = 多頭共振最強；跌破 0 軸 = 轉弱警戒</span>
+              </div>
+              <div id="qkChart" class="chart-box sub-chart-box"></div>
+            </div>
+
+            <!-- Sub-Chart 3: 《用兩個指標破解主力思維》多空趨勢線 vs 主力脈動線 -->
+            <div id="subchartMfWrap">
+              <div class="subchart-header">
+                <div class="subchart-title">
+                  🎯 主力雙線（vs <span id="lblMfBench">大盤</span>・0軸上強於大盤）
+                  <span class="legend-dot dot-mf-spread"></span><small>多空趨勢線：<b id="lblMfSpread">--</b></small>
+                  <span class="legend-dot dot-mf-pulse"></span><small>20日主力脈動線：<b id="lblMfPulse">--</b></small>
+                  <span id="lblMfSignal" class="pill-muted">--</span>
+                </div>
+                <span class="beginner-hint beginner-only">💡 0 軸之上由下往上穿過脈動線＝主力買訊；跌破 0 軸代表跑輸大盤</span>
+              </div>
+              <div id="mfChart" class="chart-box sub-chart-box"></div>
+            </div>
+          </div>
+
+          <!-- Bottom 2-Column Details: Pattern Levels + Beginner Diagnostics -->
+          <div class="two-col-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>📐 跨級距自動型態與關鍵價位</h3>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <span id="patternScaleBadge" class="pill-muted">--</span>
+                  <span id="patternTag" class="pill-muted">--</span>
+                </div>
+              </div>
+              <div id="patternName" class="pattern-title">--</div>
+              <p id="patternSummary" class="pattern-desc">--</p>
+
+              <div class="levels-grid levels-grid-6">
+                <div class="level-item lv-target">
+                  <span>🎯 1倍等幅滿足</span>
+                  <strong id="lvTarget">--</strong>
+                </div>
+                <div class="level-item lv-target">
+                  <span>🎯 2倍等幅滿足</span>
+                  <strong id="lvTarget2">--</strong>
+                </div>
+                <div class="level-item lv-delta">
+                  <span>📏 型態振幅 Δ</span>
+                  <strong id="lvDelta">--</strong>
+                </div>
+                <div class="level-item lv-res">
+                  <span>🧱 上方壓力 / 頸線</span>
+                  <strong id="lvRes">--</strong>
+                </div>
+                <div class="level-item lv-sup">
+                  <span>🛡️ 下方支撐 / 箱底</span>
+                  <strong id="lvSup">--</strong>
+                </div>
+                <div class="level-item lv-stop">
+                  <span>🚨 防守停損線</span>
+                  <strong id="lvStop">--</strong>
+                </div>
+              </div>
+
+              <div class="fib-section">
+                <div class="fib-title">費波那契參考價位（<span id="fibModeLabel">支撐回檔</span>）</div>
+                <div id="fibList" class="fib-list"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>💬 新手白話診斷筆記</h3>
+                <span class="pill-muted">無術語速讀</span>
+              </div>
+              <div id="diagnosticsList" class="diagnostics-list"></div>
+            </div>
+          </div>
+
+          <!-- Book Quant Suite: 4 Book Strategies + Risk Position Sizer -->
+          <div class="two-col-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>📚 經典投資書本・實戰指標速檢</h3>
+                <span class="pill-muted">4 本書精華整合</span>
+              </div>
+              <div class="book-insights">
+                <div class="book-box" id="bkMainForceBox">
+                  <div class="book-box-top">
+                    <span>🎯 《用兩個指標破解主力思維》主力雙線</span>
+                    <strong id="bkMfBadge" class="pill-muted">--</strong>
+                  </div>
+                  <p id="bkMfDetail" class="book-box-text">--</p>
+                </div>
+
+                <div class="book-box" id="bkBeautyBox">
+                  <div class="book-box-top">
+                    <span>💎 《10 秒選出 10 倍股》走勢顏值與 52 週高點</span>
+                    <strong id="bkBeautyBadge" class="pill-gold">顏值 --/100</strong>
+                  </div>
+                  <div id="bkBeautyStats" class="book-mini-row"></div>
+                  <p id="bkBeautyDetail" class="book-box-text">--</p>
+                </div>
+
+                <div class="book-box" id="bkLohasBox">
+                  <div class="book-box-top">
+                    <span>🍀 《只買 4 支股，年賺 18%》ETF 樂活 KD (20/80)</span>
+                    <strong id="bkLohasBadge" class="pill-muted">--</strong>
+                  </div>
+                  <p id="bkLohasDetail" class="book-box-text">--</p>
+                </div>
+
+                <div class="book-box" id="bkBottomVBox">
+                  <div class="book-box-top">
+                    <span>🛡️ 《買在跌不下去》×《V型投資》底部安全與年線鐵板</span>
+                    <strong id="bkBottomVBadge" class="pill-gold">底部 --/100</strong>
+                  </div>
+                  <div id="bkBottomVStats" class="book-mini-row"></div>
+                  <p id="bkBottomVDetail" class="book-box-text">--</p>
+                </div>
+
+                <div class="book-box" id="bkDaytradeBox">
+                  <div class="book-box-top">
+                    <span>⚡ 《專業當沖原理》短線樞紐點 × 機構均價 VWAP</span>
+                    <strong id="bkDtAtrBadge" class="pill-muted">ATR% --</strong>
+                  </div>
+                  <div id="bkDtLevels" class="dt-levels-row"></div>
+                  <p id="bkDtDetail" class="book-box-text">--</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>🛡️ 量化風險倉位計算器（最多買幾股？）</h3>
+                <span class="pill-muted">活下來比賺錢重要</span>
+              </div>
+              <p class="muted-text" style="font-size:12px;margin-bottom:10px;">
+                依《AI 時代量化投資入門實戰》風險管理原則：先決定「看錯最多願意虧總本金幾％」，再反推這檔股票的安全股數！
+              </p>
+              <div class="rc-form-grid">
+                <div class="form-field">
+                  <label>帳戶總本金 (<span id="rcCurrLabel">CAD</span>)</label>
+                  <input id="rcCapital" type="number" min="100" step="1000" value="100000" />
+                </div>
+                <div class="form-field">
+                  <label>單筆最大風險 (%)</label>
+                  <div class="rc-risk-row">
+                    <input id="rcRiskPct" type="number" min="0.2" max="10" step="0.1" value="1.5" />
+                    <button type="button" class="btn-ghost btn-xs rc-pct-btn" data-rpct="1">1%</button>
+                    <button type="button" class="btn-ghost btn-xs rc-pct-btn" data-rpct="1.5">1.5%</button>
+                    <button type="button" class="btn-ghost btn-xs rc-pct-btn" data-rpct="2">2%</button>
+                  </div>
+                </div>
+                <div class="form-field">
+                  <label>預計進場價</label>
+                  <input id="rcEntry" type="number" min="0.01" step="0.01" value="0" />
+                </div>
+                <div class="form-field">
+                  <label>防守停損價 <button type="button" id="rcUseAtrBtn" class="btn-link-xs">套用2×ATR停損</button></label>
+                  <input id="rcStop" type="number" min="0.01" step="0.01" value="0" />
+                </div>
+              </div>
+
+              <div class="rc-results">
+                <div class="rc-kpi">
+                  <span>✅ 建議最多買進</span>
+                  <strong id="rcShares" class="text-accent">-- 股</strong>
+                </div>
+                <div class="rc-kpi">
+                  <span>💰 投入金額 / 佔本金</span>
+                  <strong id="rcPositionAmt">--</strong>
+                </div>
+                <div class="rc-kpi">
+                  <span>🚨 觸及停損最大虧損</span>
+                  <strong id="rcMaxLoss" class="text-danger">--</strong>
+                </div>
+                <div class="rc-kpi">
+                  <span>⚖️ 風險報酬比 (R:R)</span>
+                  <strong id="rcRR" class="text-gold">--</strong>
+                </div>
+              </div>
+              <div id="rcWarnNote" class="tfsa-warn-line hidden" style="margin-top:8px;"></div>
+            </div>
+          </div>
+
+          <!-- Batch 2 Book Modules: 45MA/Gaps/Sell-Plan + Live Stock News Radar -->
+          <div class="two-col-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>🔮 神秘 45MA × 跳空缺口 × 3段出場計畫</h3>
+                <span class="pill-muted">《股價不會說謊》×《會賣更重要》</span>
+              </div>
+              <div id="ptYangTaoSha" class="tfsa-warn-line hidden" style="margin-bottom:8px;"></div>
+              <div class="book-insights">
+                <div class="book-box">
+                  <div class="book-box-top">
+                    <span>📐 神秘 45 日線（20MA × 45MA 兩線合一）</span>
+                    <strong id="ptMa45Badge" class="pill-muted">--</strong>
+                  </div>
+                  <p id="ptMa45Detail" class="book-box-text">--</p>
+                  <div id="ptW13Line" class="book-mini-row" style="margin-top:5px;margin-bottom:0;"></div>
+                </div>
+
+                <div class="book-box">
+                  <div class="book-box-top">
+                    <span>⚡ 跳空缺口三部曲（突破 → 中繼 → 竭盡）</span>
+                    <span class="muted-text" style="font-size:11px;">近段偵測</span>
+                  </div>
+                  <div id="ptGapsList" class="gap-chips-wrap"></div>
+                </div>
+
+                <div class="book-box">
+                  <div class="book-box-top">
+                    <span>💰 會賣比會買重要 30 倍（3 段移動停利參考）</span>
+                  </div>
+                  <div id="ptSellPlan" class="sell-plan-list"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>📰 即時個股新聞題材雷達（繁中自動翻譯）</h3>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button id="toggleNewsOrigBtn" class="btn-ghost btn-xs" title="切換是否附帶顯示英文原文標題">🌐 英文原文：開</button>
+                  <span id="newsMoodBadge" class="pill-muted">載入中...</span>
+                </div>
+              </div>
+              <p class="muted-text" style="font-size:12px;margin-bottom:8px;">
+                依《看新聞，買飆股》方法，即時抓取美加／台股財經新聞並<b>自動翻譯成繁體中文</b>，同步標註正向催化與風險關鍵字（點擊可開原文）。
+              </p>
+              <div id="stockNewsList" class="news-list"></div>
+            </div>
+          </div>
+
+          <!-- Batch 4 EPUB Modules: Volume Profile (POC/VA) + Tidal/Dow Line & Buffett Value Moat -->
+          <div class="two-col-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>📊 籌碼價量分布 (POC) × 潮汐 / 道氏線</h3>
+                <span id="vpPosBadge" class="pill-muted">--</span>
+              </div>
+              <p class="muted-text" style="font-size:12px;margin-bottom:8px;">
+                整合《我靠交易賺大錢》價量指標 (Volume at Price) 與《股市晴雨表》道氏窄幅線，一眼看穿主力籌碼最密集的支撐與套牢區。
+              </p>
+              <div id="vpKeyLevels" class="dt-levels-row"></div>
+              <div id="vpHistogram" class="vp-hist"></div>
+              <div class="book-insights" style="margin-top:8px;">
+                <div class="book-box">
+                  <div class="book-mini-row" style="margin-bottom:4px;">
+                    <span id="vpTidalBadge">🌊 潮汐 10週EMA：--</span>
+                    <span id="vpDowBadge">🧭 道氏線：--</span>
+                  </div>
+                  <p id="vpPosDetail" class="book-box-text">--</p>
+                  <p id="vpWildeAlert" class="book-box-text hidden" style="color:#34d399;font-weight:700;margin-top:4px;"></p>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>💎 巴菲特 × 林明樟 MJ 財報護城河體檢卡</h3>
+                <span id="bfScoreBadge" class="pill-gold">價值 --/100</span>
+              </div>
+              <p class="muted-text" style="font-size:12px;margin-bottom:8px;">
+                整合《巴菲特的投資原則》與林明樟 MJ《不懂財報也能選出績優股》超級數字力：同時檢驗 <b>ROE 護城河、毛利率／營益率、現金氣長與安全邊際</b>！
+              </p>
+              <div id="bfGradeTitle" class="pattern-title" style="font-size:15px;margin-bottom:8px;">--</div>
+              <div id="bfMetricsGrid" class="bf-metrics-grid"></div>
+              <div id="bfChecksList" class="bf-checks-row"></div>
+              <div id="bfSummary" class="div-starter-tip" style="margin-top:8px;">--</div>
+            </div>
+          </div>
+
+          <!-- Batch 5 EPUB Modules: Darvas Box + MA Squeeze + 200MA + Turtle Pyramid -->
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-header">
+              <h3>📦 達瓦斯箱型突破 × 主力均線收斂 × 海龜金字塔加碼梯</h3>
+              <span id="dvStatusBadge" class="pill-gold">--</span>
+            </div>
+            <p class="muted-text" style="font-size:12px;margin-bottom:8px;">
+              整合《我如何在股市賺到200萬美元》達瓦斯箱體、《我只跟主力股》長期均線收斂、《高手的法則》200日牛熊線與《暗黑操盤手的告白》只加賺錢單的金字塔法則。
+            </p>
+            <div id="dvKeyLevels" class="dt-levels-row"></div>
+            <div class="two-col-grid" style="margin-top:8px;margin-bottom:0;">
+              <div class="book-box">
+                <div class="book-box-top"><span>📦 達瓦斯箱體＆主力均線收斂判讀</span></div>
+                <p id="dvDetailText" class="book-box-text">--</p>
+                <div id="dvExtraTags" class="book-mini-row" style="margin-top:6px;margin-bottom:0;"></div>
+              </div>
+              <div class="book-box">
+                <div class="book-box-top"><span>🐢 海龜金字塔加碼梯（獲利才加碼・虧損絕不攤平）</span></div>
+                <div id="dvPyramidList" class="sell-plan-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Batch 6 Book Modules: Superperformance SEPA/VCP + Shiro Aiba Dual-Direction Chart -->
+          <div class="two-col-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3>⚡ 超級績效 SEPA 8大趨勢樣板 × VCP 收縮</h3>
+                <span id="sepaScoreBadge" class="pill-gold">通過 --/8</span>
+              </div>
+              <p class="muted-text" style="font-size:12px;margin-bottom:8px;">
+                整合《超級績效 3：動能大師圓桌論壇》米勒維尼 8 項第二階段主升段樣板與 VCP 波動收縮型態，一眼挑出真飆股體質！
+              </p>
+              <div id="sepaGradeTitle" class="pattern-title" style="font-size:14.5px;margin-bottom:8px;">--</div>
+              <div id="sepaChecksGrid" class="bf-checks-row" style="margin-bottom:8px;"></div>
+              <div class="book-box">
+                <div class="book-box-top">
+                  <span id="vcpBadge">🔥 VCP 偵測：--</span>
+                  <strong id="sepaRsBadge" class="pill-muted">RS --</strong>
+                </div>
+                <p id="vcpDetailText" class="book-box-text">--</p>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3>⚔️ 多空雙作線圖（相場師朗 PPP・9根法則・膽小埋伏）</h3>
+                <span id="aibaNineBadge" class="pill-muted">5MA 連 -- 根</span>
+              </div>
+              <p class="muted-text" style="font-size:12px;margin-bottom:8px;">
+                整合《多空雙作線圖獲利法》《高勝率膽小投資》《我只買上漲股》《股市就是你的印鈔機》，明確分辨多空排列、鳥嘴／下半身與 9 根轉折窗。
+              </p>
+              <div class="book-insights">
+                <div class="book-box">
+                  <div class="book-box-top"><span>🧭 均線完美排列（PPP 爬山 vs 逆PPP 下山）</span></div>
+                  <p id="aibaPppText" class="book-box-text" style="font-weight:700;color:var(--text);">--</p>
+                  <p id="aibaBiasText" class="book-box-text" style="margin-top:3px;">--</p>
+                </div>
+                <div class="book-box">
+                  <div class="book-box-top"><span>🎯 當下多空切入訊號（鳥嘴 / 下半身 / 膽小埋伏）</span></div>
+                  <p id="aibaSigText" class="book-box-text" style="font-weight:700;color:#7dd3fc;">--</p>
+                </div>
+                <div class="book-box">
+                  <div class="book-box-top"><span>⏱️ 相場師朗「9 根法則」波段過熱／超跌計數</span></div>
+                  <p id="aibaNineNote" class="book-box-text">--</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Dividend Yield & TFSA Tax Quick Card -->
+          <div class="card dividend-card">
+            <div class="card-header">
+              <h3>💵 配息殖利率與 TFSA／稅務速查</h3>
+              <button id="divCardToTfsaBtn" class="btn-accent btn-xs">🧮 帶入這檔做 TFSA / 複利試算 →</button>
+            </div>
+            <div class="div-kpi-row">
+              <div class="div-kpi">
+                <span>近 12 個月殖利率</span>
+                <strong id="divYieldVal" class="text-gold">--</strong>
+              </div>
+              <div class="div-kpi">
+                <span>近 12 個月每股配息</span>
+                <strong id="divTtmVal">--</strong>
+              </div>
+              <div class="div-kpi">
+                <span>配息頻率</span>
+                <strong id="divFreqVal">--</strong>
+              </div>
+              <div class="div-kpi">
+                <span>最近一次除息</span>
+                <strong id="divLastVal">--</strong>
+              </div>
+            </div>
+            <div id="divStarterTip" class="div-starter-tip">--</div>
+            <div class="div-history-wrap">
+              <span class="muted-text" style="font-size:12px;">最近配息紀錄：</span>
+              <div id="divPayoutChips" class="div-payout-chips"></div>
+            </div>
+            <div id="divTaxNote" class="div-tax-note beginner-only">--</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW TOP5: DAILY TOP 5 QUALITY STOCKS ==================== -->
+    <section id="view-top5" class="view-section">
+      <div class="card">
+        <div class="watchlist-toolbar">
+          <div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <h2>🏆 北極星・每日 5 檔優質股精選</h2>
+              <span id="top5DateBadge" class="pill-gold">今日榜單</span>
+            </div>
+            <p class="muted-text" style="margin-top:4px;">
+              每日自動掃描加拿大、美股、台股共 69 檔核心龍頭、親民價位股與 ETF，以「長線保護 25 + 乾坤共振 25 + 有量濾橫盤 20 + 位階安全 15 + 型態結構 15 = 100 分」嚴選今日前 5 強。
+            </p>
+          </div>
+          <div class="wl-actions">
+            <button id="refreshTop5Btn" class="btn-primary btn-sm">🔄 立即重新評分</button>
+          </div>
+        </div>
+
+        <div class="top5-filters-wrap">
+          <div class="top5-filter-row">
+            <span class="tb-label">市場</span>
+            <div class="market-filters" id="top5MarketFilters">
+              <button class="filter-chip active" data-t5market="ALL">🌐 三大市場混選</button>
+              <button class="filter-chip" data-t5market="CA">🇨🇦 加拿大 TSX</button>
+              <button class="filter-chip" data-t5market="US">🇺🇸 美國股市</button>
+              <button class="filter-chip" data-t5market="TW">🇹🇼 台灣股市</button>
+            </div>
+          </div>
+          <div class="top5-filter-row">
+            <span class="tb-label">風格</span>
+            <div class="market-filters" id="top5StyleFilters">
+              <button class="filter-chip active" data-t5style="balanced">⚖️ 綜合優質評分</button>
+              <button class="filter-chip" data-t5style="mainforce">🎯 主力強於大盤</button>
+              <button class="filter-chip" data-t5style="tenbagger">💎 10倍高顏值</button>
+              <button class="filter-chip" data-t5style="sepa_vcp">⚡ 超級績效 VCP</button>
+              <button class="filter-chip" data-t5style="bottom_v">🛡️ 買在跌不下去(V型)</button>
+              <button class="filter-chip" data-t5style="value">💎 巴菲特價值防禦</button>
+              <button class="filter-chip" data-t5style="dividend">💵 穩健存股領息</button>
+              <button class="filter-chip" data-t5style="momentum">🚀 強勢波段動能</button>
+            </div>
+          </div>
+          <div class="top5-filter-row">
+            <span class="tb-label">類型</span>
+            <div class="market-filters" id="top5AssetFilters">
+              <button class="filter-chip active" data-t5asset="all">全部（個股+ETF）</button>
+              <button class="filter-chip" data-t5asset="stock">只看個股</button>
+              <button class="filter-chip" data-t5asset="etf">只看 ETF</button>
+            </div>
+          </div>
+          <div class="top5-filter-row">
+            <span class="tb-label">價位</span>
+            <div class="market-filters" id="top5PriceFilters">
+              <button class="filter-chip active" data-t5price="all">全部價位</button>
+              <button class="filter-chip" data-t5price="1-10">💲 1 ~ 10</button>
+              <button class="filter-chip" data-t5price="20-50">💲 20 ~ 50</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="top5Status" class="status-banner hidden"></div>
+        <div id="top5Summary" class="takeaway-box hidden"></div>
+        <div id="top5Grid" class="top5-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: TRI-MARKET WATCHLIST RADAR ==================== -->
+    <section id="view-watchlist" class="view-section">
+      <div class="card">
+        <div class="watchlist-toolbar">
+          <div>
+            <h2>📋 三地自選掃描雷達（加股 × 美股 × 台股）</h2>
+            <p class="muted-text">一眼掃描所有標的的「趨勢、籌碼、動能」強弱與乾坤力道（-3 ～ +3），點擊任一卡片即可開啟詳細圖表。</p>
+          </div>
+          <div class="wl-actions">
+            <button id="refreshWatchlistBtn" class="btn-primary btn-sm">🔄 重新掃描行情</button>
+          </div>
+        </div>
+
+        <div class="wl-filter-bar">
+          <div class="market-filters" id="wlMarketFilters">
+            <button class="filter-chip active" data-wlcat="all">全部標的</button>
+            <button class="filter-chip" data-wlcat="ca_etf">🇨🇦 加拿大 ETF</button>
+            <button class="filter-chip" data-wlcat="ca_stock">🇨🇦 加拿大個股</button>
+            <button class="filter-chip" data-wlcat="us_etf">🇺🇸 美股 ETF</button>
+            <button class="filter-chip" data-wlcat="us_stock">🇺🇸 美股個股</button>
+            <button class="filter-chip" data-wlcat="tw_etf">🇹🇼 台股 ETF</button>
+            <button class="filter-chip" data-wlcat="tw_stock">🇹🇼 台股個股</button>
+            <button class="filter-chip" data-wlcat="liquid_trend">🔥 有量有價（過濾橫盤）</button>
+            <button class="filter-chip" data-wlcat="bull_only">⚡ 僅看偏多燈號</button>
+            <button class="filter-chip" data-wlcat="fav">⭐ 我的自選</button>
+          </div>
+          <div class="wl-sort">
+            <label for="wlPriceSelect">價位：</label>
+            <select id="wlPriceSelect">
+              <option value="all">全部價位</option>
+              <option value="1-10">💲 1 ~ 10</option>
+              <option value="20-50">💲 20 ~ 50</option>
+            </select>
+            <label for="wlSortSelect">排序：</label>
+            <select id="wlSortSelect">
+              <option value="qk_desc">乾坤力道：強 → 弱</option>
+              <option value="yield_desc">配息殖利率：高 → 低</option>
+              <option value="qk_asc">乾坤力道：弱 → 強</option>
+              <option value="chg_desc">當日漲幅：高 → 低</option>
+              <option value="market">市場分類</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="watchlistStatus" class="status-banner hidden"></div>
+        <div id="watchlistGrid" class="watchlist-grid"></div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 5: DIVIDEND & TFSA CALCULATOR ==================== -->
+    <section id="view-tfsa" class="view-section">
+      <div class="card">
+        <div class="bt-header">
+          <div>
+            <h2>🧮 配息殖利率 × 🇨🇦 加拿大 TFSA 免稅複利＆🇹🇼 存股試算器</h2>
+            <p class="muted-text">
+              一鍵套用真實股票／ETF 殖利率，試算長期配息再投入 (DRIP) 複利成長、未來每月被動領息現金流，以及 TFSA 幫您省下多少稅！
+            </p>
+          </div>
+          <div class="toolbar-group">
+            <button id="tfsaModeCaBtn" class="tb-btn active">🇨🇦 加拿大 TFSA (CAD)</button>
+            <button id="tfsaModeTwBtn" class="tb-btn">🇹🇼 台股存股領息 (TWD)</button>
+          </div>
+        </div>
+
+        <!-- Preset Bar: Apply real stock dividend yield -->
+        <div class="tfsa-preset-bar">
+          <div class="tfsa-preset-left">
+            <label for="tfsaSymbolSelect">📥 一鍵套用標的真實殖利率：</label>
+            <select id="tfsaSymbolSelect"></select>
+            <button id="tfsaApplySymBtn" class="btn-primary btn-sm">套用真實殖利率</button>
+          </div>
+          <div id="tfsaPresetStatus" class="muted-text" style="margin:0;">選擇標的後可自動帶入近 12 個月真實配息率</div>
+        </div>
+
+        <!-- Canada TFSA Contribution Room Helper (CAD mode only) -->
+        <div id="tfsaRoomBox" class="tfsa-room-box">
+          <div class="tfsa-room-top">
+            <div>
+              <strong>🍁 加拿大 TFSA 累積供款額度速查（2009～2026）</strong>
+              <div class="muted-text" style="font-size:12px;">
+                條件：自您「年滿 18 歲且成為加拿大稅務居民」那年起累積（2026 年度新額度為 CAD $7,000）。
+              </div>
+            </div>
+            <div class="tfsa-room-controls">
+              <label for="tfsaStartYear">開始累積年份：</label>
+              <select id="tfsaStartYear"></select>
+              <div class="room-total-pill">
+                預估累積上限：<strong id="tfsaMaxRoom">$109,000</strong>
+              </div>
+              <button id="tfsaUseRoomBtn" class="btn-ghost btn-xs">帶入作為初始本金</button>
+            </div>
+          </div>
+          <div id="tfsaRoomWarning" class="tfsa-warn-line hidden"></div>
+        </div>
+
+        <!-- Calculator Inputs + Live Results Layout -->
+        <div class="tfsa-layout">
+          <div class="tfsa-inputs-panel">
+            <h3>⚙️ 試算參數設定</h3>
+            <div class="tfsa-form-grid">
+              <div class="form-field">
+                <label id="lblTfsaInitial">初始投入本金 (CAD $)</label>
+                <input id="tfsaInitial" type="number" min="0" step="500" value="15000" />
+              </div>
+              <div class="form-field">
+                <label id="lblTfsaMonthly">每月定期投入 (CAD $)</label>
+                <input id="tfsaMonthly" type="number" min="0" step="50" value="580" />
+              </div>
+              <div class="form-field">
+                <label>預估年配息殖利率 (%)</label>
+                <input id="tfsaYield" type="number" min="0" max="30" step="0.1" value="4.2" />
+              </div>
+              <div class="form-field">
+                <label>預估年價差成長率 (%)</label>
+                <input id="tfsaGrowth" type="number" min="-10" max="25" step="0.5" value="4.5" />
+              </div>
+              <div class="form-field">
+                <label>投資年數：<strong id="tfsaYearsLabel" class="text-accent">15 年</strong></label>
+                <input id="tfsaYears" type="range" min="1" max="35" step="1" value="15" />
+              </div>
+              <div class="form-field" id="tfsaTaxRateField">
+                <label>個人邊際稅率 (%，用於對比省稅)</label>
+                <input id="tfsaTaxRate" type="number" min="0" max="55" step="1" value="30" />
+              </div>
+              <div class="form-field">
+                <label id="lblFireExpense">🚀 每月目標生活費 (CAD $・FIRE 試算)</label>
+                <input id="tfsaFireExpense" type="number" min="500" step="200" value="4000" />
+              </div>
+            </div>
+
+            <div class="tfsa-checks">
+              <label class="checkbox-label">
+                <input id="tfsaDrip" type="checkbox" checked />
+                <span>🔁 開啟 <b>配息再投入 (DRIP 複利)</b> — 領到股息自動買回滾雪球</span>
+              </label>
+              <label class="checkbox-label" id="tfsaUsWithholdWrap">
+                <input id="tfsaUsWithhold" type="checkbox" />
+                <span>🇺🇸 含美股成分 ETF（模擬 TFSA 內美股配息 15% 預扣稅影響）</span>
+              </label>
+            </div>
+
+            <div id="tfsaTaxTipBox" class="div-tax-note" style="margin-top:12px;"></div>
+          </div>
+
+          <div class="tfsa-results-panel">
+            <!-- 《財務自由加速計畫》FIRE 4% Rule Countdown Banner -->
+            <div id="tfsaFireBox" class="fire-box"></div>
+            <div id="tfsaKpiGrid" class="kpi-grid"></div>
+
+            <div class="subchart-header">
+              <div class="subchart-title">
+                📈 資產複利成長曲線
+                <span class="legend-dot dot-strat"></span><small id="lblCurveMain">TFSA 免稅複利總資產</small>
+                <span class="legend-dot dot-stop"></span><small id="lblCurveAlt">一般應稅帳戶（稅後對比）</small>
+                <span class="legend-dot dot-bh"></span><small>累積投入本金</small>
+              </div>
+            </div>
+            <div id="tfsaChart" class="chart-box bt-chart-box"></div>
+          </div>
+        </div>
+
+        <!-- Year-by-year Table -->
+        <div class="bt-trades-wrap" style="margin-top:18px;">
+          <h3>📅 逐年資產與被動領息明細</h3>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>年份</th>
+                  <th>累積投入本金</th>
+                  <th id="thEndAssets">TFSA 期末總資產</th>
+                  <th>當年度預估領息</th>
+                  <th>平均每月領息</th>
+                  <th id="thTaxDiff">對比應稅帳戶累積省稅</th>
+                </tr>
+              </thead>
+              <tbody id="tfsaTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: 3-YEAR BIG-DATA BACKTEST ==================== -->
+    <section id="view-backtest" class="view-section">
+      <div class="card">
+        <div class="bt-header">
+          <div>
+            <h2>🧪 歷史大數據回測驗證（含趨勢盤 vs 橫盤期勝率對比）</h2>
+            <p class="muted-text">
+              用真實歷史資料檢驗「長線保護 + 乾坤多頭共振 + 8% 紀律停損」的實際表現，並與「單純買進持有 (Buy & Hold)」比較。
+            </p>
+          </div>
+          <div class="bt-controls">
+            <select id="btSymbolSelect"></select>
+            <div class="toolbar-group">
+              <button class="tb-btn" data-years="1">近 1 年</button>
+              <button class="tb-btn active" data-years="3">近 3 年</button>
+            </div>
+            <label class="bt-filter-check" title="啟用後自動跳過 ADX<19 橫盤震盪期，減少洗盤交易頻率">
+              <input id="btFilterSideways" type="checkbox" checked />
+              <span>🛡️ 濾除橫盤期</span>
+            </label>
+            <button id="runBacktestBtn" class="btn-primary btn-sm">▶ 執行回測</button>
+          </div>
+        </div>
+
+        <div id="btStatus" class="status-banner hidden"></div>
+        <div id="btTakeaway" class="takeaway-box hidden"></div>
+
+        <div id="btKpiGrid" class="kpi-grid"></div>
+
+        <div class="bt-chart-wrap">
+          <div class="subchart-header">
+            <div class="subchart-title">
+              📈 累積報酬率曲線（%）
+              <span class="legend-dot dot-strat"></span><small>乾坤共振策略（含停損）</small>
+              <span class="legend-dot dot-bh"></span><small>單純買進持有 (Buy & Hold)</small>
+            </div>
+            <span id="btRangeLabel" class="muted-text">--</span>
+          </div>
+          <div id="btChart" class="chart-box bt-chart-box"></div>
+        </div>
+
+        <div class="bt-trades-wrap">
+          <h3>歷史進出交易明細</h3>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>進場日期</th>
+                  <th>出場日期</th>
+                  <th>進場價</th>
+                  <th>出場價</th>
+                  <th>單筆報酬</th>
+                  <th>進場盤勢</th>
+                  <th>出場原因</th>
+                </tr>
+              </thead>
+              <tbody id="btTradesBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: PAPER TRADING LEDGER ==================== -->
+    <section id="view-paper" class="view-section">
+      <div class="paper-grid">
+        <!-- Account Summary -->
+        <div class="card">
+          <div class="card-header">
+            <h2>💰 新手模擬帳本（零風險練紀律）</h2>
+            <button id="resetPaperBtn" class="btn-ghost btn-xs">↺ 重置模擬資金</button>
+          </div>
+          <p class="muted-text">
+            提供 <b>加幣 CAD $100,000</b> 與 <b>台幣 TWD $1,000,000</b> 兩套獨立模擬帳戶（資料儲存在您的本機瀏覽器），幫助新手練習分批佈局與紀律停損！
+          </p>
+
+          <div class="wallet-cards">
+            <div class="wallet-card">
+              <div class="wallet-title">🇨🇦 加拿大模擬帳戶 (CAD)</div>
+              <div class="wallet-row"><span>可用現金</span><strong id="cadCash">$100,000.00</strong></div>
+              <div class="wallet-row"><span>持倉市值</span><strong id="cadHoldings">$0.00</strong></div>
+              <div class="wallet-row"><span>總權益</span><strong id="cadTotal" class="text-accent">$100,000.00</strong></div>
+              <div class="wallet-row"><span>總損益</span><strong id="cadPnl">0.00%</strong></div>
+            </div>
+            <div class="wallet-card">
+              <div class="wallet-title">🇹🇼 台灣模擬帳戶 (TWD)</div>
+              <div class="wallet-row"><span>可用現金</span><strong id="twdCash">NT$1,000,000</strong></div>
+              <div class="wallet-row"><span>持倉市值</span><strong id="twdHoldings">NT$0</strong></div>
+              <div class="wallet-row"><span>總權益</span><strong id="twdTotal" class="text-accent">NT$1,000,000</strong></div>
+              <div class="wallet-row"><span>總損益</span><strong id="twdPnl">0.00%</strong></div>
+            </div>
+          </div>
+
+          <div id="paperSixPctAlert" class="tfsa-warn-line hidden" style="margin-bottom:10px;"></div>
+
+          <!-- Order Ticket -->
+          <div class="order-box">
+            <h3>📝 模擬下單（依目前真實收盤價成交）</h3>
+            <details class="pretrade-checklist">
+              <summary>🧘 交易前防心魔 8 項檢查（《我靠交易賺大錢》×《致富的心魔》）<span id="pretradeCount" class="pill-muted">已勾選 0/8</span></summary>
+              <div class="pretrade-grid" id="pretradeGrid">
+                <label><input type="checkbox" class="pt-chk" /> 1. 情緒平靜（非報復性下單、非怕錯過 FOMO）</label>
+                <label><input type="checkbox" class="pt-chk" /> 2. 已看過頂部「三地大盤＋道氏晴雨表＋殖利率曲線」</label>
+                <label><input type="checkbox" class="pt-chk" /> 3. 順應趨勢（長線保護或低基期 V 型，不接空頭刀）</label>
+                <label><input type="checkbox" class="pt-chk" /> 4. 已確認上方 POC 套牢區與支撐壓力位置</label>
+                <label><input type="checkbox" class="pt-chk" /> 5. 已用風險計算器確認單筆最大虧損 ≤ 2%</label>
+                <label><input type="checkbox" class="pt-chk" /> 6. 已寫下明確「停損價／反轉賣出條件」</label>
+                <label><input type="checkbox" class="pt-chk" /> 7. 單一標的總倉位不超過帳戶 20%</label>
+                <label><input type="checkbox" class="pt-chk" /> 8. 未受新聞名嘴過度樂觀偏誤影響，願意為決定負責</label>
+              </div>
+            </details>
+            <div class="order-form">
+              <div class="form-field">
+                <label>標的</label>
+                <select id="paperSymbolSelect"></select>
+              </div>
+              <div class="form-field">
+                <label>參考現價</label>
+                <input id="paperPriceInput" type="text" readonly value="--" />
+              </div>
+              <div class="form-field">
+                <label>股數（台股1張=1000股，零股亦可）</label>
+                <input id="paperQtyInput" type="number" min="1" step="1" value="100" />
+              </div>
+              <div class="form-field">
+                <label>進出場理由（《投資心智》買進故事）</label>
+                <input id="paperNoteInput" type="text" placeholder="例：黃金共振偏多、站上45MA、護城河穩固" />
+              </div>
+              <div class="form-field">
+                <label>反轉賣出條件（故事反轉才賣・防衝動）</label>
+                <input id="paperExitRuleInput" type="text" placeholder="例：跌破月線或停損防守 42.5 即認賠出場" />
+              </div>
+            </div>
+            <div class="order-actions">
+              <span id="paperEstCost" class="muted-text">預估金額：--</span>
+              <div>
+                <button id="paperBuyBtn" class="btn-buy">買進模擬單</button>
+                <button id="paperSellBtn" class="btn-sell">賣出模擬單</button>
+              </div>
+            </div>
+            <div id="paperMsg" class="status-banner hidden"></div>
+          </div>
+        </div>
+
+        <!-- Holdings & History -->
+        <div class="card">
+          <h3>📦 目前模擬持股</h3>
+          <div id="paperConcAlert" class="tfsa-warn-line hidden" style="margin-bottom:10px;"></div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>標的</th>
+                  <th>股數</th>
+                  <th>均價</th>
+                  <th>現價</th>
+                  <th>未實現損益</th>
+                  <th>快速操作</th>
+                </tr>
+              </thead>
+              <tbody id="paperHoldingsBody"></tbody>
+            </table>
+          </div>
+
+          <h3 style="margin-top:20px;">⚖️ 資產配置再平衡助手（《投資金律》×《持續買進》）</h3>
+          <div class="rebalance-box">
+            <div class="rebalance-top">
+              <span>目標股債／股現比例：</span>
+              <select id="rebalanceTargetSelect">
+                <option value="80">積極成長（80% 股票ETF / 20% 現金防禦）</option>
+                <option value="70" selected>穩健均衡（70% 股票ETF / 30% 現金防禦）</option>
+                <option value="60">保守防禦（60% 股票ETF / 40% 現金防禦）</option>
+              </select>
+            </div>
+            <div id="rebalanceAdvice" class="rebalance-body">--</div>
+          </div>
+
+          <h3 style="margin-top:20px;">📜 模擬交易紀錄</h3>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>時間</th>
+                  <th>動作</th>
+                  <th>標的</th>
+                  <th>股數</th>
+                  <th>價格</th>
+                  <th>紀錄筆記</th>
+                </tr>
+              </thead>
+              <tbody id="paperHistoryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>🧭 北極星看盤 PRO — 本工具採用 Yahoo Finance 公開市場資料，僅供學習、技術分析研究與模擬練習之用，不構成任何投資建議。投資一定有風險，請依自身風險承受度審慎評估。</span>
+  </footer>
+
+  <!-- ==================== MODAL: 3-MINUTE BEGINNER TUTORIAL ==================== -->
+  <div id="tutorialModal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>📘 新手 3 分鐘圖文教學（看懂加股 & 台股多空雷達）</h2>
+        <button id="closeTutorialBtn" class="btn-icon">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="tut-grid">
+          <div class="tut-card">
+            <h3>① 3 秒看懂「統一結論燈號」</h3>
+            <p>我們把 5 套複雜指標整合成唯一一盞燈，新手不用自己猜：</p>
+            <ul class="tut-list">
+              <li><b>⚡ 黃金大共振・偏多佈局</b>：長線安全 + 趨勢籌碼動能全強，適合分批觀察。</li>
+              <li><b>🟢 穩健偏多・順勢持有</b>：多頭結構完整，已持有可續抱，空手等拉回月線。</li>
+              <li><b>🟡 橫盤震盪・多看少做</b>：箱型來回刷洗、假訊號極多！減少出手就是賺。</li>
+              <li><b>🟣 空頭反彈・小心追高</b>：股價還在長線下方，反彈遇壓容易回落，切勿追高。</li>
+              <li><b>🔴 空頭警戒・保護資金</b>：空頭確立，新手先抱現金觀望，不急著猜底接刀。</li>
+            </ul>
+          </div>
+
+          <div class="tut-card">
+            <h3>② 用開車比喻看懂「乾坤三線」</h3>
+            <p>圖表最下方的三條線，只要記住 <b>0 軸之上偏多、0 軸之下偏空</b>：</p>
+            <ul class="tut-list">
+              <li><span class="c-trend">● 趨勢線（方向盤）</span>：股價在月線、季線之上代表開在順風大道。</li>
+              <li><span class="c-chip">● 籌碼線（油箱 OBV）</span>：資金是否持續流入？有油車才開得遠。</li>
+              <li><span class="c-mom">● 動能線（油門 RSI/KD）</span>：目前衝勁強不強？過熱（K&gt;80）記得鬆油門。</li>
+              <li><b>🛡️ 長線保護（週20MA）</b>：安全氣囊！在週20MA上方操作，容錯率遠高於下方。</li>
+            </ul>
+          </div>
+
+          <div class="tut-card">
+            <h3>③ 支撐、壓力、停損與橫盤避坑</h3>
+            <p>開啟「📐 型態支撐」後，圖上會自動畫出關鍵水平線：</p>
+            <ul class="tut-list">
+              <li><b>🎯 滿足目標 1</b>：突破區間後的參考獲利區，接近時可考慮分批落袋。</li>
+              <li><b>🧱 上方壓力 / 頸線</b>：前一波賣壓集中處，沒帶量突破前容易卡關。</li>
+              <li><b>🛡️ 下方支撐 / 箱底</b>：買盤曾進場防守的位置。</li>
+              <li><b>🚨 防守停損線</b>：如果跌破這條線代表原本看多的理由消失，務必遵守紀律保護本金！</li>
+            </ul>
+          </div>
+
+          <div class="tut-card">
+            <h3>④ 加拿大 ETF vs 台股 ETF 新手速查</h3>
+            <p>本軟體同時內建兩地最受歡迎的標的，左上角可隨時切換「紅漲綠跌 / 綠漲紅跌」：</p>
+            <ul class="tut-list">
+              <li><b>🇨🇦 加拿大 TSX（.TO 結尾・加幣計價）</b>：如 <code>XEQT.TO</code>（全球全股票）、<code>VFV.TO</code>（標普500）、<code>XIU.TO</code>（加股60龍頭）、<code>VDY.TO</code>（加股高息）、<code>RY.TO</code>（皇家銀行）。在加拿大常搭配 TFSA / RRSP 免稅帳戶長期配置。</li>
+              <li><b>🇹🇼 台灣上市（.TW 結尾・台幣計價）</b>：如 <code>0050.TW</code>、<code>006208.TW</code>（台灣前50大）、<code>00878.TW</code>（高股息）、<code>2330.TW</code>（台積電）。</li>
+              <li><b>💡 練習心法</b>：先到「💰 新手模擬帳本」用虛擬加幣與台幣練習 2 週，熟悉紀律再投入真金白銀！</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="closeTutorialBtn2" class="btn-primary">我懂了，開始使用！</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
