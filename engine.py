@@ -2388,6 +2388,142 @@ def compute_chan_and_ghost(daily_df: pd.DataFrame) -> Dict[str, Any]:
     }
 
 
+def compute_price_action_candles(
+    daily_df: pd.DataFrame,
+    support: Optional[float] = None,
+    resistance: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Price Action Context K-line Reversal Detector (Pin Bar / Engulfing / Morning-Evening Star / Doji at S/R)."""
+    n = len(daily_df)
+    if n < 20:
+        return {
+            "available": False,
+            "context_label": "資料不足",
+            "summary": "歷史交易日較少，尚無法判讀 K 線反轉脈絡。",
+            "patterns": [],
+        }
+
+    last = daily_df.iloc[-1]
+    c_last = float(last["close"])
+    m20 = float(last["ma20"]) if pd.notna(last["ma20"]) else c_last
+    m60 = float(last["ma60"]) if pd.notna(last["ma60"]) else m20
+    k9 = float(last["k9"]) if pd.notna(last["k9"]) else 50.0
+    hi20 = float(daily_df["high"].tail(20).max())
+    lo20 = float(daily_df["low"].tail(20).min())
+
+    # Determine Price Action Context (支撐位階 / 壓力高檔位階 / 半空中)
+    near_sup = (
+        (support is not None and abs(c_last - support) / max(c_last, 1e-6) <= 0.035)
+        or abs(c_last - m20) / max(c_last, 1e-6) <= 0.025
+        or abs(c_last - m60) / max(c_last, 1e-6) <= 0.025
+        or (c_last - lo20) / max(hi20 - lo20, 1e-6) <= 0.22
+        or k9 <= 32.0
+    )
+    near_res = (
+        (resistance is not None and abs(c_last - resistance) / max(c_last, 1e-6) <= 0.035)
+        or (hi20 - c_last) / max(hi20 - lo20, 1e-6) <= 0.18
+        or k9 >= 74.0
+    )
+
+    if near_sup and not near_res:
+        ctx_zone = "support"
+        ctx_label = "🛡️ 關鍵支撐／低檔位階（多頭 K 線效力最強）"
+    elif near_res and not near_sup:
+        ctx_zone = "resistance"
+        ctx_label = "🧱 關鍵壓力／高檔位階（空頭 K 線最須警戒）"
+    else:
+        ctx_zone = "mid"
+        ctx_label = "⚪ 中段整理位階（單根 K 線須搭配量能與型態確認）"
+
+    detected: List[Dict[str, Any]] = []
+    seen_names = set()
+
+    def _push(name: str, tone: str, dt: str, desc: str) -> None:
+        if name in seen_names:
+            return
+        seen_names.add(name)
+        if tone == "bull" and ctx_zone == "support":
+            cred = "✅ 高可信（支撐區共振）"
+        elif tone == "bear" and ctx_zone == "resistance":
+            cred = "🚨 高警戒（壓力高檔共振）"
+        elif tone == "neutral":
+            cred = "⚡ 留意隔日方向表態"
+        else:
+            cred = "⚪ 中性位階（僅供輔助）"
+        detected.append({"name": name, "tone": tone, "date": dt, "credibility": cred, "desc": desc})
+
+    # Scan the latest 3 bars (newest first)
+    for offset in (0, 1, 2):
+        idx = n - 1 - offset
+        if idx < 2:
+            continue
+        r0 = daily_df.iloc[idx]
+        r1 = daily_df.iloc[idx - 1]
+        r2 = daily_df.iloc[idx - 2]
+        dt = str(r0["date"]).split(" ")[0]
+
+        o0, h0, l0, c0 = float(r0["open"]), float(r0["high"]), float(r0["low"]), float(r0["close"])
+        o1, h1, l1, c1 = float(r1["open"]), float(r1["high"]), float(r1["low"]), float(r1["close"])
+        o2, h2, l2, c2 = float(r2["open"]), float(r2["high"]), float(r2["low"]), float(r2["close"])
+
+        rng0 = max(h0 - l0, 1e-6)
+        body0 = abs(c0 - o0)
+        up_wick = h0 - max(o0, c0)
+        lo_wick = min(o0, c0) - l0
+        body1 = abs(c1 - o1)
+        body2 = abs(c2 - o2)
+        atr0 = float(r0["atr14"]) if pd.notna(r0["atr14"]) and r0["atr14"] > 0 else rng0
+
+        # 1. Bullish Engulfing (多頭吞噬)
+        if c1 < o1 and c0 > o0 and c0 >= o1 and o0 <= c1 and body0 >= body1 * 1.15 and body0 >= atr0 * 0.45:
+            _push("🔥 多頭吞噬 (Bullish Engulfing)", "bull", dt, "長紅實體完全包覆前日黑 K，買盤強勢奪回主導權。")
+
+        # 2. Bearish Engulfing (空頭吞噬)
+        if c1 > o1 and c0 < o0 and o0 >= c1 and c0 <= o1 and body0 >= body1 * 1.15 and body0 >= atr0 * 0.45:
+            _push("🔻 空頭吞噬 (Bearish Engulfing)", "bear", dt, "長黑實體吞沒前日紅 K，上方賣壓反撲須防回檔。")
+
+        # 3. Hammer / Bullish Pin Bar (錘子線 / 下影線拒斥)
+        if lo_wick >= max(body0 * 2.0, rng0 * 0.56) and up_wick <= rng0 * 0.22 and rng0 >= atr0 * 0.55:
+            _push("🔨 錘子線／多頭 Pin Bar", "bull", dt, "盤中殺低後被買盤強力拉回，留長下影線顯示下方承接硬朗。")
+
+        # 4. Shooting Star / Bearish Pin Bar (射擊之星 / 避雷針)
+        if up_wick >= max(body0 * 2.0, rng0 * 0.56) and lo_wick <= rng0 * 0.22 and rng0 >= atr0 * 0.55:
+            _push("☄️ 射擊之星／避雷針 Pin Bar", "bear", dt, "沖高遇沉重賣壓打回，留極長上影線，高檔出現須防見頂。")
+
+        # 5. Morning Star (晨星)
+        if c2 < o2 and body2 >= atr0 * 0.5 and body1 <= atr0 * 0.35 and c0 > o0 and c0 >= (o2 + c2) / 2.0:
+            _push("🌅 晨星反轉 (Morning Star)", "bull", dt, "長黑→低檔星線止跌→長紅反攻，經典三棒築底反轉組合。")
+
+        # 6. Evening Star (暮星)
+        if c2 > o2 and body2 >= atr0 * 0.5 and body1 <= atr0 * 0.35 and c0 < o0 and c0 <= (o2 + c2) / 2.0:
+            _push("🌆 暮星見頂 (Evening Star)", "bear", dt, "長紅→高檔猶豫星線→長黑轉弱，經典三棒高檔反轉警訊。")
+
+        # 7. Three White Soldiers / Three Black Crows (紅三兵 / 三隻烏鴉)
+        if offset == 0:
+            if c2 > o2 and c1 > o1 and c0 > o0 and c0 > c1 > c2 and body0 >= atr0 * 0.35 and body1 >= atr0 * 0.35:
+                _push("🚀 紅三兵 (Three White Soldiers)", "bull", dt, "連三根實體紅 K 步步墊高，多方連續進場推動趨勢。")
+            elif c2 < o2 and c1 < o1 and c0 < o0 and c0 < c1 < c2 and body0 >= atr0 * 0.35 and body1 >= atr0 * 0.35:
+                _push("❄️ 三隻烏鴉 (Three Black Crows)", "bear", dt, "連三根實體黑 K 步步破低，空方連續倒貨切勿接刀。")
+
+        # 8. Doji (變盤十字線 - only on latest bar if no stronger signal)
+        if offset == 0 and body0 <= rng0 * 0.12 and rng0 >= atr0 * 0.45:
+            _push("✨ 變盤十字線 (Doji)", "neutral", dt, "開盤幾乎等於收盤、多空力道打平，緊盯隔日收盤方向表態。")
+
+    if detected:
+        top_p = detected[0]
+        summary = f"近 3 日偵測到「{top_p['name']}」（{top_p['date']}）｜{top_p['credibility']}：{top_p['desc']}"
+    else:
+        summary = "近 3 個交易日無極端反轉 K 線（走勢延續原慣性），請持續依趨勢、月線與乾坤三線紀律操作。"
+
+    return {
+        "available": True,
+        "context_zone": ctx_zone,
+        "context_label": ctx_label,
+        "summary": summary,
+        "patterns": detected[:4],
+    }
+
+
 # ---------------------------------------------------------------------------
 # Multi-Scale ZigZag Structural Pattern, Control Levels & Fibonacci Engine
 # (Aligned with 雷霆乾坤 PRO Dec 25 Updates: 不同級距型態、頭肩頂/底、假突破、破底翻、1x/2x滿足)
@@ -3675,6 +3811,12 @@ def analyze_symbol(
     darvas_info = compute_darvas_and_turtle(daily_ref_df)
     sepa_aiba_info = compute_sepa_vcp_and_aiba(daily_ref_df, market=meta_item.get("market", "US"))
     chan_ghost_info = compute_chan_and_ghost(daily_ref_df)
+    pat_lv = pattern_info.get("levels") or {}
+    price_action_info = compute_price_action_candles(
+        daily_ref_df,
+        support=pat_lv.get("support"),
+        resistance=pat_lv.get("resistance"),
+    )
     buffett_info = fetch_buffett_fundamentals(
         sym,
         market=meta_item.get("market", "US"),
@@ -3773,6 +3915,7 @@ def analyze_symbol(
             "darvas": darvas_info,
             "sepa_aiba": sepa_aiba_info,
             "chan_ghost": chan_ghost_info,
+            "price_action": price_action_info,
             "buffett": buffett_info,
             "news": news_info,
         },
