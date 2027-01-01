@@ -769,8 +769,8 @@ def compute_lohas_kd(k9: float, is_etf: bool) -> Dict[str, Any]:
 
 
 def get_market_regimes(force_refresh: bool = False) -> Dict[str, Any]:
-    """《AI時代的量化投資入門實戰》三地大盤 + 《股市晴雨表》道氏驗證 + 《大榮景/金融危機》殖利率曲線與黃金."""
-    cache_key = "tri_market_regimes_v2"
+    """《AI時代的量化投資入門實戰》三地大盤 + 道氏驗證 + 美債殖利率 + VIX/Gamma + HYG/IEF信用風險偏好."""
+    cache_key = "tri_market_regimes_v3"
     if not force_refresh:
         cached = _cache_get(cache_key, ttl_seconds=900)
         if cached is not None:
@@ -944,11 +944,125 @@ def get_market_regimes(force_refresh: bool = False) -> Dict[str, Any]:
     except Exception:
         pass
 
+    # 😱 VIX 恐慌指數 (^VIX) × 恐慌期限曲線 (^VIX / ^VIX3M 正負 Gamma 代理) × S&P 500 背離警報
+    vix_barometer: Dict[str, Any] = {
+        "available": False,
+        "code": "unknown",
+        "label": "VIX 載入中",
+        "detail": "",
+    }
+    try:
+        vix_raw, _ = fetch_ohlcv("^VIX", interval="1d", range_str="3mo", allow_fallback=False, timeout=5)
+        if len(vix_raw) >= 10:
+            vix_now = float(vix_raw["close"].iloc[-1])
+            vix_5d_ago = float(vix_raw["close"].iloc[-6]) if len(vix_raw) >= 6 else vix_now
+            vix_5d_chg = (vix_now / max(vix_5d_ago, 1e-6) - 1.0) * 100.0
+
+            gamma_tag = ""
+            vix_ratio = None
+            try:
+                v3m_raw, _ = fetch_ohlcv("^VIX3M", interval="1d", range_str="1mo", allow_fallback=False, timeout=5)
+                if len(v3m_raw) >= 3:
+                    v3m_now = float(v3m_raw["close"].iloc[-1])
+                    vix_ratio = vix_now / max(v3m_now, 1e-6)
+                    gamma_tag = "・負Gamma倒掛防急殺" if vix_ratio >= 1.0 else "・正Gamma偏穩"
+            except Exception:
+                pass
+
+            # Check VIX vs S&P 500 5-day divergence
+            spx_5d = 0.0
+            try:
+                spx_df, _, _ = _get_benchmark_df("US", range_str="1y")
+                if spx_df is not None and len(spx_df) >= 6:
+                    spx_5d = (float(spx_df["close"].iloc[-1]) / float(spx_df["close"].iloc[-6]) - 1.0) * 100.0
+            except Exception:
+                pass
+            vix_div = (spx_5d >= -0.2) and (vix_5d_chg >= 6.5)
+
+            if vix_now >= 30.0 or (vix_ratio is not None and vix_ratio >= 1.05):
+                v_code = "bear"
+                v_lbl = f"🔴 VIX {vix_now:.1f} 極度恐慌{gamma_tag}"
+                v_det = f"恐慌指數飆高至 {vix_now:.1f}（近5日 {vix_5d_chg:+.1f}%），市場劇烈震盪，短線縮倉防守、長線分批觀察超跌買點。"
+            elif vix_div:
+                v_code = "high_vol"
+                v_lbl = f"⚠️ VIX {vix_now:.1f} 背離警訊{gamma_tag}"
+                v_det = f"S&P 500 近 5 日撐住（{spx_5d:+.1f}%），但 VIX 卻暗中攀升 {vix_5d_chg:+.1f}%！代表機構正在加碼避險，慎防突襲拉回。"
+            elif vix_now >= 22.0:
+                v_code = "high_vol"
+                v_lbl = f"🟠 VIX {vix_now:.1f} 波動升溫{gamma_tag}"
+                v_det = f"VIX 位於 {vix_now:.1f} 偏高水位，波動放大，請縮小單筆部位並嚴格執行停損。"
+            elif vix_now < 14.0:
+                v_code = "sideways"
+                v_lbl = f"🟡 VIX {vix_now:.1f} 市場自滿{gamma_tag}"
+                v_det = f"VIX 壓低至 {vix_now:.1f}（過度樂觀自滿區），歷史經驗易出現突發洗盤，不建議無保護滿倉追高。"
+            else:
+                v_code = "bull"
+                v_lbl = f"🟢 VIX {vix_now:.1f} 正常{gamma_tag}"
+                v_det = f"VIX 位於 {vix_now:.1f}（近5日 {vix_5d_chg:+.1f}%），市場恐慌情緒溫和正常，有利依技術面順勢操作。"
+
+            vix_barometer = {
+                "available": True,
+                "code": v_code,
+                "vix": _clean_num(vix_now, 2),
+                "vix_ratio": _clean_num(vix_ratio, 2),
+                "divergence": bool(vix_div),
+                "label": v_lbl,
+                "detail": v_det,
+            }
+    except Exception:
+        pass
+
+    # 🌡️ 機構信用風險偏好 (HYG 高收益債 / IEF 美債比值 — 辨別真崩盤 vs 假恐慌)
+    credit_barometer: Dict[str, Any] = {
+        "available": False,
+        "code": "unknown",
+        "label": "信用風險載入中",
+        "detail": "",
+    }
+    try:
+        hyg_raw, _ = fetch_ohlcv("HYG", interval="1d", range_str="3mo", allow_fallback=False, timeout=5)
+        ief_raw, _ = fetch_ohlcv("IEF", interval="1d", range_str="3mo", allow_fallback=False, timeout=5)
+        if len(hyg_raw) >= 25 and len(ief_raw) >= 25:
+            m_df = pd.merge(
+                hyg_raw[["date", "close"]].rename(columns={"close": "hyg"}),
+                ief_raw[["date", "close"]].rename(columns={"close": "ief"}),
+                on="date",
+                how="inner",
+            )
+            if len(m_df) >= 22:
+                ratio_s = m_df["hyg"] / m_df["ief"].replace(0, np.nan)
+                r_now = float(ratio_s.iloc[-1])
+                r_ma20 = float(ratio_s.rolling(20).mean().iloc[-1])
+                r_5d = (r_now / float(ratio_s.iloc[-6]) - 1.0) * 100.0 if len(ratio_s) >= 6 else 0.0
+                if r_now >= r_ma20 and r_5d >= -0.2:
+                    c_code = "bull"
+                    c_lbl = "🟢 機構風險偏好強 (HYG/IEF↑)"
+                    c_det = f"高收益債相對美債比值（{r_now:.3f}）站穩 20 日均線上方，代表機構資金未撤退，股市回檔較偏向假恐慌低接機會。"
+                elif r_now < r_ma20 and r_5d < 0:
+                    c_code = "bear"
+                    c_lbl = "🔴 機構信用避險 (HYG/IEF↓)"
+                    c_det = f"高收益債相對美債比值（{r_now:.3f}）跌破 20 日均線且轉弱，大資金正轉向美債避險，股市切勿急著重壓抄底！"
+                else:
+                    c_code = "sideways"
+                    c_lbl = "🟡 信用環境中性 (HYG/IEF)"
+                    c_det = f"信用利差代理比值（{r_now:.3f}）貼近 20 日均線整理，機構風險偏好中性觀望。"
+                credit_barometer = {
+                    "available": True,
+                    "code": c_code,
+                    "ratio": _clean_num(r_now, 3),
+                    "label": c_lbl,
+                    "detail": c_det,
+                }
+    except Exception:
+        pass
+
     res = {
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "markets": items,
         "dow_barometer": dow_barometer,
         "macro_barometer": macro_barometer,
+        "vix_barometer": vix_barometer,
+        "credit_barometer": credit_barometer,
     }
     _cache_set(cache_key, res)
     return res
@@ -1535,6 +1649,12 @@ def compute_volume_profile_and_tidal(daily_df: pd.DataFrame) -> Dict[str, Any]:
     poc_idx = int(np.argmax(bin_vols))
     poc_price = float((edges[poc_idx] + edges[poc_idx + 1]) / 2.0)
 
+    # 🕳️ LVN (Low Volume Node / 低量真空轉折帶 — Fabio Valentini AMT 核心座標)
+    interior_lo = max(1, int(num_bins * 0.15))
+    interior_hi = min(num_bins - 1, int(num_bins * 0.85))
+    lvn_idx = interior_lo + int(np.argmin(bin_vols[interior_lo:interior_hi]))
+    lvn_price = float((edges[lvn_idx] + edges[lvn_idx + 1]) / 2.0)
+
     # Expand from POC to cover 70% Value Area (VAH / VAL)
     va_indices = {poc_idx}
     va_vol = float(bin_vols[poc_idx])
@@ -1569,6 +1689,7 @@ def compute_volume_profile_and_tidal(daily_df: pd.DataFrame) -> Dict[str, Any]:
                 "vol_rel_pct": _clean_num((bin_vols[b] / max(max_bin_vol, 1e-6)) * 100.0, 1),
                 "vol_share_pct": _clean_num((bin_vols[b] / total_vol) * 100.0, 1),
                 "is_poc": bool(b == poc_idx),
+                "is_lvn": bool(b == lvn_idx),
                 "in_va": bool(b in va_indices),
                 "is_current": bool(is_cur),
             }
@@ -1628,15 +1749,64 @@ def compute_volume_profile_and_tidal(daily_df: pd.DataFrame) -> Dict[str, Any]:
         if recent_hi > prior_box_hi * 1.02 and prior_box_hi * 0.985 <= last_close <= prior_box_hi * 1.045 and recent_lo >= prior_box_hi * 0.975:
             wilde_label = f"✨ 王爾德突破回測確認：突破前壓 {prior_box_hi:.2f} 後回測守住不破，屬低風險續漲買點！"
 
+    # ⚖️ AMT 拍賣市場狀態（平衡 Balance vs 失衡 Imbalance）+ CVD 累積主動買賣量差代理 + 機構吸收訊號
+    if val_price <= last_close <= vah_price:
+        amt_state = "⚖️ AMT 平衡震盪態（價值區內：別追突破，偏向箱緣回歸 POC）"
+    elif last_close > vah_price:
+        amt_state = "🚀 AMT 向上失衡態（強勢發現新價：回測 VAH / LVN 順勢偏多）"
+    else:
+        amt_state = "🔻 AMT 向下失衡態（弱勢尋底中：反彈遇 VAL 易受壓）"
+
+    sub20 = daily_df.tail(min(20, n)).reset_index(drop=True)
+    rng20 = (sub20["high"].astype(float) - sub20["low"].astype(float)).replace(0, np.nan)
+    delta_proxy = (
+        ((2.0 * sub20["close"].astype(float) - sub20["high"].astype(float) - sub20["low"].astype(float)) / rng20)
+        .fillna(0.0)
+        * sub20["volume"].astype(float)
+    )
+    cvd = delta_proxy.cumsum()
+    p_chg10 = float(sub20["close"].iloc[-1]) - float(sub20["close"].iloc[max(0, len(sub20) - 10)])
+    cvd_chg10 = float(cvd.iloc[-1]) - float(cvd.iloc[max(0, len(cvd) - 10)])
+    if p_chg10 < 0 and cvd_chg10 > 0:
+        cvd_label = "🔥 CVD 底背離吸籌（股價拉回但主動買盤持續淨流入！）"
+    elif p_chg10 > 0 and cvd_chg10 < 0:
+        cvd_label = "⚠️ CVD 頂背離警戒（股價上漲但內部主動賣壓暗增！）"
+    elif cvd_chg10 > 0:
+        cvd_label = "🟢 CVD 主動買盤佔優（買賣量差與價格正向共振）"
+    else:
+        cvd_label = "🔴 CVD 主動賣壓佔優（等待買盤回流再積極介入）"
+
+    # 🧲 Chris Creamer 機構吸收進場訊號 (Absorption: 爆量 >=1.45x 但收長下影線或守穩低點)
+    absorption_label = None
+    for off in (0, 1, 2):
+        idx_a = n - 1 - off
+        if idx_a < 20:
+            continue
+        ra = daily_df.iloc[idx_a]
+        va_avg = float(ra["vol_ma20"]) if pd.notna(ra["vol_ma20"]) and ra["vol_ma20"] > 0 else 1.0
+        vr_a = float(ra["volume"]) / va_avg
+        ha, la, oa, ca = float(ra["high"]), float(ra["low"]), float(ra["open"]), float(ra["close"])
+        rnga = max(ha - la, 1e-6)
+        low_wick_a = min(oa, ca) - la
+        if vr_a >= 1.45 and low_wick_a >= rnga * 0.42 and ca >= la + rnga * 0.55:
+            absorption_label = (
+                f"🧲 偵測到機構承接吸收（{str(ra['date']).split(' ')[0]} 爆量 {vr_a:.1f}x 卻跌不下去留長下影線，大資金在低位吃光恐慌賣盤！）"
+            )
+            break
+
     return {
         "available": True,
         "poc": _clean_num(poc_price, 2),
         "vah": _clean_num(vah_price, 2),
         "val": _clean_num(val_price, 2),
+        "lvn": _clean_num(lvn_price, 2),
         "ema50": _clean_num(ema50, 2),
         "bins": bins_out,
         "position_label": pos_label,
         "position_detail": pos_detail,
+        "amt_state": amt_state,
+        "cvd_label": cvd_label,
+        "absorption_label": absorption_label,
         "tidal_label": tidal_label,
         "dow_line_label": dow_line_label,
         "wilde_label": wilde_label,
@@ -2521,6 +2691,198 @@ def compute_price_action_candles(
         "context_label": ctx_label,
         "summary": summary,
         "patterns": detected[:4],
+    }
+
+
+# ---------------------------------------------------------------------------
+# New Institutional & Champion Bundle (Batch 8):
+# 18) SMC 聰明錢結構 (BOS / CHoCH + FVG 公允價值缺口 + 機構訂單塊 OB + 折價/溢價區)
+# 19) Patrick Nill 3-Touch 三觸確認計數 + Rader Trader 過度延伸乖離警報 (Overextension)
+# ---------------------------------------------------------------------------
+def compute_smc_and_overext(
+    daily_df: pd.DataFrame,
+    support: Optional[float] = None,
+    resistance: Optional[float] = None,
+) -> Dict[str, Any]:
+    """SMC (BOS/CHoCH, FVG, Order Block, Discount/Premium) + 3-Touch Rule + Overextension ATR Bias."""
+    n = len(daily_df)
+    if n < 35:
+        return {
+            "available": False,
+            "structure_label": "歷史資料不足",
+            "discount_label": "--",
+            "fvg": None,
+            "order_block": None,
+            "touch_summary": "--",
+            "overext_label": "--",
+            "detail": "",
+        }
+
+    sub = daily_df.tail(min(80, n)).reset_index(drop=True)
+    last = sub.iloc[-1]
+    c = float(last["close"])
+    m20 = float(last["ma20"]) if pd.notna(last["ma20"]) else c
+    atr = float(last["atr14"]) if pd.notna(last["atr14"]) and last["atr14"] > 0 else c * 0.02
+
+    # 1. Discount vs Premium Zone (50% Equilibrium of 60-bar range)
+    sub60 = sub.tail(min(60, len(sub)))
+    hi60 = float(sub60["high"].max())
+    lo60 = float(sub60["low"].min())
+    eq50 = (hi60 + lo60) / 2.0
+    pos_pct = (c - lo60) / max(hi60 - lo60, 1e-6) * 100.0
+    if pos_pct <= 45.0:
+        disc_label = f"🟢 折價區 Discount（位階 {pos_pct:.0f}% ≤ 中軸 {eq50:.2f}・多頭高勝率低接區）"
+    elif pos_pct >= 62.0:
+        disc_label = f"🟠 溢價區 Premium（位階 {pos_pct:.0f}% > 中軸 {eq50:.2f}・慎防追高、空頭留意遇壓）"
+    else:
+        disc_label = f"🟡 均衡中軸區 Equilibrium（位階 {pos_pct:.0f}%，中軸 {eq50:.2f}）"
+
+    # 2. SMC Market Structure: BOS (Break of Structure) vs CHoCH (Change of Character)
+    # Extract simple 3-bar swing highs & lows over last 60 bars
+    sw_hi, sw_lo = [], []
+    s60 = sub60.reset_index(drop=True)
+    for i in range(2, len(s60) - 2):
+        h = float(s60["high"].iloc[i])
+        l = float(s60["low"].iloc[i])
+        if h >= float(s60["high"].iloc[i - 2 : i + 3].max()):
+            sw_hi.append((i, h))
+        if l <= float(s60["low"].iloc[i - 2 : i + 3].min()):
+            sw_lo.append((i, l))
+
+    struct_label = "🔄 結構整理中（等待 BOS 或 CHoCH 表態）"
+    struct_tone = "neutral"
+    if len(sw_hi) >= 2 and len(sw_lo) >= 2:
+        prev_h1, prev_h2 = sw_hi[-2][1], sw_hi[-1][1]
+        prev_l1, prev_l2 = sw_lo[-2][1], sw_lo[-1][1]
+        prior_up = prev_h2 > prev_h1 and prev_l2 > prev_l1
+        prior_dn = prev_h2 < prev_h1 and prev_l2 < prev_l1
+        if c > prev_h2:
+            if prior_dn:
+                struct_label = f"✨ 多頭 CHoCH 性格反轉！（突破前波低高點 {prev_h2:.2f}・空翻多第一槍）"
+                struct_tone = "bull"
+            else:
+                struct_label = f"🚀 多頭 BOS 結構突破（續創波段新高 > {prev_h2:.2f}・多頭延續）"
+                struct_tone = "bull"
+        elif c < prev_l2:
+            if prior_up:
+                struct_label = f"🚨 空頭 CHoCH 性格反轉！（跌破前波高低點 {prev_l2:.2f}・多轉空第一槍）"
+                struct_tone = "bear"
+            else:
+                struct_label = f"❄️ 空頭 BOS 結構破底（跌破前低 < {prev_l2:.2f}・空頭延續）"
+                struct_tone = "bear"
+        elif prior_up:
+            struct_label = f"🟢 多頭高低結構完整（守住關鍵前低 {prev_l2:.2f} 則多頭不變）"
+            struct_tone = "bull"
+        elif prior_dn:
+            struct_label = f"🔴 空頭高低結構偏弱（未突破前高 {prev_h2:.2f} 前屬空方主導）"
+            struct_tone = "bear"
+
+    # 3. Fair Value Gap (FVG 公允價值缺口 — 3根K線失衡磁吸區，找最近未完全回補的 FVG)
+    active_fvg = None
+    for i in range(len(sub) - 1, max(2, len(sub) - 28), -1):
+        h_prev2 = float(sub["high"].iloc[i - 2])
+        l_prev2 = float(sub["low"].iloc[i - 2])
+        l_cur = float(sub["low"].iloc[i])
+        h_cur = float(sub["high"].iloc[i])
+        # Bullish FVG: bar[i].low > bar[i-2].high and still below current price (unfilled demand magnet)
+        if l_cur > h_prev2 * 1.003 and c >= h_prev2:
+            later_min = float(sub["low"].iloc[i + 1 :].min()) if i + 1 < len(sub) else c
+            if later_min > h_prev2 * 0.998:
+                active_fvg = {
+                    "type": "bull",
+                    "low": _clean_num(h_prev2, 2),
+                    "high": _clean_num(l_cur, 2),
+                    "date": str(sub["date"].iloc[i]).split(" ")[0],
+                    "label": f"🟢 多頭 FVG 公允缺口（{h_prev2:.2f} ～ {l_cur:.2f}・回踩磁吸支撐）",
+                }
+                break
+        # Bearish FVG: bar[i].high < bar[i-2].low and still above current price (unfilled supply zone)
+        if h_cur < l_prev2 * 0.997 and c <= l_prev2:
+            later_max = float(sub["high"].iloc[i + 1 :].max()) if i + 1 < len(sub) else c
+            if later_max < l_prev2 * 1.002:
+                active_fvg = {
+                    "type": "bear",
+                    "low": _clean_num(h_cur, 2),
+                    "high": _clean_num(l_prev2, 2),
+                    "date": str(sub["date"].iloc[i]).split(" ")[0],
+                    "label": f"🔴 空頭 FVG 公允缺口（{h_cur:.2f} ～ {l_prev2:.2f}・反彈失衡壓力）",
+                }
+                break
+
+    # 4. Order Block (OB 機構訂單塊 — 急漲前最後一根黑K / 急跌前最後一根紅K)
+    active_ob = None
+    for i in range(len(sub) - 2, max(2, len(sub) - 30), -1):
+        # Impulse bar at i+1
+        o_imp, c_imp = float(sub["open"].iloc[i + 1]), float(sub["close"].iloc[i + 1])
+        o_ob, c_ob = float(sub["open"].iloc[i]), float(sub["close"].iloc[i])
+        h_ob, l_ob = float(sub["high"].iloc[i]), float(sub["low"].iloc[i])
+        if (c_imp - o_imp) >= atr * 1.25 and c_ob < o_ob and c >= l_ob * 0.99:
+            active_ob = {
+                "type": "bull",
+                "low": _clean_num(l_ob, 2),
+                "high": _clean_num(h_ob, 2),
+                "date": str(sub["date"].iloc[i]).split(" ")[0],
+                "label": f"🛡️ 多頭機構訂單塊 OB（{l_ob:.2f} ～ {h_ob:.2f}・大資金成本防線）",
+            }
+            break
+        if (o_imp - c_imp) >= atr * 1.25 and c_ob > o_ob and c <= h_ob * 1.01:
+            active_ob = {
+                "type": "bear",
+                "low": _clean_num(l_ob, 2),
+                "high": _clean_num(h_ob, 2),
+                "date": str(sub["date"].iloc[i]).split(" ")[0],
+                "label": f"🧱 空頭機構訂單塊 OB（{l_ob:.2f} ～ {h_ob:.2f}・大資金空方壓制）",
+            }
+            break
+
+    # 5. Patrick Nill "3-Touch Rule" (三觸鐵板計數 — 獨立觸碰間隔 >=3 根，誤差 <=1.6%)
+    ref_res = float(resistance) if resistance else hi60
+    ref_sup = float(support) if support else lo60
+
+    def _count_touches(target: float, col: str) -> int:
+        cnt, last_i = 0, -10
+        for idx_t in range(len(s60)):
+            v = float(s60[col].iloc[idx_t])
+            if abs(v - target) / max(target, 1e-6) <= 0.016 and (idx_t - last_i) >= 3:
+                cnt += 1
+                last_i = idx_t
+        return cnt
+
+    sup_touches = _count_touches(ref_sup, "low")
+    res_touches = _count_touches(ref_res, "high")
+    t_parts = []
+    if sup_touches >= 3:
+        t_parts.append(f"🔥 支撐 {ref_sup:.2f} 已達「3-Touch 鐵板」（實測 {sup_touches} 次守住）")
+    else:
+        t_parts.append(f"支撐 {ref_sup:.2f} 觸碰 {sup_touches} 次")
+    if res_touches >= 3:
+        t_parts.append(f"⚡ 壓力 {ref_res:.2f} 已撞擊 {res_touches} 次（3-Touch 蓄勢突破！）")
+    else:
+        t_parts.append(f"壓力 {ref_res:.2f} 觸碰 {res_touches} 次")
+    touch_summary = " ｜ ".join(t_parts)
+
+    # 6. Overextension 過度延伸乖離警報 (距 20MA 的 ATR 倍數)
+    ext_atr = (c - m20) / max(atr, 1e-6)
+    if ext_atr >= 2.3:
+        overext_label = f"🔥 向上過度延伸（+{ext_atr:.1f}×ATR 遠離月線・短線過熱防均值回歸，勿追高！）"
+    elif ext_atr <= -2.3:
+        overext_label = f"❄️ 向下過度延伸（{ext_atr:.1f}×ATR 遠離月線・短線超跌恐慌，留意技術反彈！）"
+    else:
+        overext_label = f"✅ 均線乖離健康（距月線 {ext_atr:+.1f}×ATR，未過度延伸）"
+
+    return {
+        "available": True,
+        "structure_label": struct_label,
+        "structure_tone": struct_tone,
+        "equilibrium_50": _clean_num(eq50, 2),
+        "discount_label": disc_label,
+        "fvg": active_fvg,
+        "order_block": active_ob,
+        "sup_touches": sup_touches,
+        "res_touches": res_touches,
+        "touch_summary": touch_summary,
+        "ext_atr": _clean_num(ext_atr, 2),
+        "overext_label": overext_label,
     }
 
 
@@ -3817,6 +4179,11 @@ def analyze_symbol(
         support=pat_lv.get("support"),
         resistance=pat_lv.get("resistance"),
     )
+    smc_overext_info = compute_smc_and_overext(
+        daily_ref_df,
+        support=pat_lv.get("support"),
+        resistance=pat_lv.get("resistance"),
+    )
     buffett_info = fetch_buffett_fundamentals(
         sym,
         market=meta_item.get("market", "US"),
@@ -3916,6 +4283,7 @@ def analyze_symbol(
             "sepa_aiba": sepa_aiba_info,
             "chan_ghost": chan_ghost_info,
             "price_action": price_action_info,
+            "smc_overext": smc_overext_info,
             "buffett": buffett_info,
             "news": news_info,
         },
