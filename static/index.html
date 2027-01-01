@@ -10,7 +10,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
   <title>北極星看盤 PRO｜加拿大股票・ETF × 台股 雙市場投資助手</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261231b" />
   <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
 </head>
 <body class="theme-tw-colors">
@@ -195,6 +195,7 @@
                 <button id="togPoc" class="tb-toggle active" title="《我靠交易賺大錢》價量分布 POC 最大籌碼核心價與 70% 價值區">📊 POC籌碼</button>
                 <button id="togDarvas" class="tb-toggle" title="《我如何在股市賺到200萬美元》達瓦斯箱頂與箱底移動停損線">📦 達瓦斯箱</button>
                 <button id="togChan" class="tb-toggle" title="《纏論解析》纏論中樞上緣 ZG 與中樞下緣 ZD">🔮 纏論中樞</button>
+                <button id="togSmc" class="tb-toggle" title="SMC 聰明錢 FVG 公允價值缺口、機構訂單塊 OB 與 LVN 低量真空區">🏛️ SMC聰明錢</button>
                 <button id="subchartModeBtn" class="tb-toggle active" title="切換顯示 2 個、1 個或 0 個量能/乾坤副圖">📊 副圖:2</button>
               </div>
             </div>
@@ -492,7 +493,9 @@
                     <span id="vpTidalBadge">🌊 潮汐 10週EMA：--</span>
                     <span id="vpDowBadge">🧭 道氏線：--</span>
                   </div>
+                  <div id="vpAmtCvdTags" class="book-mini-row" style="margin-bottom:4px;"></div>
                   <p id="vpPosDetail" class="book-box-text">--</p>
+                  <p id="vpAbsorbAlert" class="book-box-text hidden" style="color:#fbbf24;font-weight:700;margin-top:4px;"></p>
                   <p id="vpWildeAlert" class="book-box-text hidden" style="color:#34d399;font-weight:700;margin-top:4px;"></p>
                 </div>
               </div>
@@ -612,6 +615,30 @@
               </div>
               <div id="paPatternsList" class="bf-checks-row" style="margin:5px 0;"></div>
               <p id="paSummaryText" class="book-box-text">--</p>
+            </div>
+          </div>
+
+          <!-- Batch 8: Institutional SMC (BOS/CHoCH, FVG, OB, Discount/Premium) + 3-Touch + Overextension -->
+          <div class="card" style="margin-bottom:16px;">
+            <div class="card-header">
+              <h3>🏛️ SMC 聰明錢結構 (BOS/CHoCH・FVG・OB) × 🎯 3-Touch × 📏 過度延伸</h3>
+              <span id="smcStructBadge" class="pill-gold">--</span>
+            </div>
+            <p class="muted-text" style="font-size:12px;margin-bottom:8px;">
+              整合歐美機構 SMC 聰明錢（趨勢性格反轉 CHoCH、公允價值缺口 FVG、訂單塊 OB、折價/溢價區）、冠軍 3-Touch 三觸法則與均線過度延伸警報。
+            </p>
+            <div class="two-col-grid" style="margin-bottom:0;">
+              <div class="book-box">
+                <div class="book-box-top"><span>🏛️ 聰明錢 FVG 磁吸缺口 × 機構訂單塊 OB</span></div>
+                <p id="smcFvgText" class="book-box-text">--</p>
+                <p id="smcObText" class="book-box-text" style="margin-top:4px;">--</p>
+                <p id="smcDiscountText" class="book-box-text" style="margin-top:4px;font-weight:700;">--</p>
+              </div>
+              <div class="book-box">
+                <div class="book-box-top"><span>🎯 冠軍 3-Touch 三觸計數 × 📏 過度延伸乖離</span></div>
+                <p id="smcTouchText" class="book-box-text" style="font-weight:700;color:var(--text);">--</p>
+                <p id="smcOverextText" class="book-box-text" style="margin-top:5px;">--</p>
+              </div>
             </div>
           </div>
 
@@ -1032,7 +1059,17 @@
                 <label>反轉賣出條件（故事反轉才賣・防衝動）</label>
                 <input id="paperExitRuleInput" type="text" placeholder="例：跌破月線或停損防守 42.5 即認賠出場" />
               </div>
+              <div class="form-field">
+                <label>🧠 下單當下心態情緒（防 FOMO／報復交易）</label>
+                <select id="paperMoodSelect">
+                  <option value="😌 冷靜依計畫">😌 冷靜依計畫（最佳狀態）</option>
+                  <option value="😰 FOMO怕錯過">😰 FOMO 怕錯過追高（警戒！）</option>
+                  <option value="😡 想報復翻本">😡 剛賠錢想扳回一城（高危！）</option>
+                  <option value="🤩 過度自信">🤩 連賺過度自信（小心放大倉位）</option>
+                </select>
+              </div>
             </div>
+            <div id="paperPsychAlert" class="tfsa-warn-line hidden" style="margin-bottom:10px;"></div>
             <div class="order-actions">
               <span id="paperEstCost" class="muted-text">預估金額：--</span>
               <div>
@@ -1162,6 +1199,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=20261231b"></script>
 </body>
 </html>

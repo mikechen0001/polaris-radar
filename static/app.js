@@ -33,6 +33,7 @@ const state = {
     poc: true,
     darvas: false,
     chan: false,
+    smc: false,
   },
   showNewsOrig: true,
   subchartCount: 2,
@@ -242,6 +243,22 @@ async function loadMarketRegimes() {
         </span>`
       );
     }
+    if (data.vix_barometer && data.vix_barometer.available) {
+      extraPills.push(
+        `<span class="regime-pill tone-${data.vix_barometer.code}" title="${data.vix_barometer.detail}">
+          <b>😱 恐慌VIX</b>
+          <span class="regime-tag">${data.vix_barometer.label}</span>
+        </span>`
+      );
+    }
+    if (data.credit_barometer && data.credit_barometer.available) {
+      extraPills.push(
+        `<span class="regime-pill tone-${data.credit_barometer.code}" title="${data.credit_barometer.detail}">
+          <b>🌡️ 信用</b>
+          <span class="regime-tag">${data.credit_barometer.label}</span>
+        </span>`
+      );
+    }
     pillsEl.innerHTML = marketPills + extraPills.join("");
   } catch {
     pillsEl.innerHTML = `<span class="regime-loading">大盤環境載入失敗</span>`;
@@ -412,6 +429,7 @@ function bindEvents() {
     ["togPoc", "poc"],
     ["togDarvas", "darvas"],
     ["togChan", "chan"],
+    ["togSmc", "smc"],
   ];
   toggleMap.forEach(([id, key]) => {
     const el = document.getElementById(id);
@@ -554,6 +572,10 @@ function bindEvents() {
   const rebSel = document.getElementById("rebalanceTargetSelect");
   if (rebSel) {
     rebSel.addEventListener("change", renderPaperView);
+  }
+  const moodSel = document.getElementById("paperMoodSelect");
+  if (moodSel) {
+    moodSel.addEventListener("change", updatePaperPsychAlert);
   }
 
   // Pre-trade 8-point checklist counter
@@ -1079,6 +1101,7 @@ function renderAnalysis(data) {
     vpKeys.innerHTML = vp.available
       ? [
           `<span class="dt-chip">🎯 核心籌碼 POC <b>${fmtNum(vp.poc)}</b></span>`,
+          `<span class="dt-chip">🕳️ 低量真空 LVN <b>${fmtNum(vp.lvn)}</b></span>`,
           `<span class="dt-chip">🔺 70%價值上緣 VAH <b>${fmtNum(vp.vah)}</b></span>`,
           `<span class="dt-chip">🔻 70%價值下緣 VAL <b>${fmtNum(vp.val)}</b></span>`,
           `<span class="dt-chip">🌊 10週EMA <b>${fmtNum(vp.ema50)}</b></span>`,
@@ -1093,7 +1116,7 @@ function renderAnalysis(data) {
           .map((b) => {
             const cls = b.is_poc ? "is-poc" : b.in_va ? "in-va" : "";
             const curCls = b.is_current ? "is-cur" : "";
-            const tag = b.is_poc ? "POC" : b.is_current ? "現價" : "";
+            const tag = b.is_poc ? "POC" : b.is_lvn ? "LVN" : b.is_current ? "現價" : "";
             return `
               <div class="vp-row ${curCls}">
                 <span class="vp-price">${fmtNum(b.mid)}</span>
@@ -1110,8 +1133,21 @@ function renderAnalysis(data) {
   if (vpTidal) vpTidal.textContent = vp.tidal_label || "--";
   const vpDow = document.getElementById("vpDowBadge");
   if (vpDow) vpDow.textContent = vp.dow_line_label || "--";
+  const vpAmtCvd = document.getElementById("vpAmtCvdTags");
+  if (vpAmtCvd) {
+    vpAmtCvd.innerHTML = `<span>${vp.amt_state || "--"}</span><span>${vp.cvd_label || "--"}</span>`;
+  }
   const vpDet = document.getElementById("vpPosDetail");
   if (vpDet) vpDet.textContent = vp.position_detail || "--";
+  const vpAbsorb = document.getElementById("vpAbsorbAlert");
+  if (vpAbsorb) {
+    if (vp.absorption_label) {
+      vpAbsorb.textContent = vp.absorption_label;
+      vpAbsorb.classList.remove("hidden");
+    } else {
+      vpAbsorb.classList.add("hidden");
+    }
+  }
   const vpWilde = document.getElementById("vpWildeAlert");
   if (vpWilde) {
     if (vp.wilde_label) {
@@ -1268,6 +1304,21 @@ function renderAnalysis(data) {
   }
   const paSum = document.getElementById("paSummaryText");
   if (paSum) paSum.textContent = pa.summary || "--";
+
+  // Batch 8: Institutional SMC (BOS/CHoCH, FVG, OB, Discount/Premium) + 3-Touch + Overextension
+  const smc = books.smc_overext || {};
+  const smcBadge = document.getElementById("smcStructBadge");
+  if (smcBadge) smcBadge.textContent = smc.structure_label || "--";
+  const smcFvg = document.getElementById("smcFvgText");
+  if (smcFvg) smcFvg.textContent = (smc.fvg && smc.fvg.label) ? `${smc.fvg.label}（${smc.fvg.date}）` : "近期無未回補 FVG 公允價值缺口（價格效率平順）。";
+  const smcOb = document.getElementById("smcObText");
+  if (smcOb) smcOb.textContent = (smc.order_block && smc.order_block.label) ? `${smc.order_block.label}（${smc.order_block.date}）` : "近期無明確急漲／急跌機構訂單塊 OB。";
+  const smcDisc = document.getElementById("smcDiscountText");
+  if (smcDisc) smcDisc.textContent = smc.discount_label || "--";
+  const smcTouch = document.getElementById("smcTouchText");
+  if (smcTouch) smcTouch.textContent = smc.touch_summary || "--";
+  const smcExt = document.getElementById("smcOverextText");
+  if (smcExt) smcExt.textContent = smc.overext_label || "--";
 
   // Pre-fill Risk Position Calculator with active stock
   const rcCurrEl = document.getElementById("rcCurrLabel");
@@ -1668,6 +1719,42 @@ function renderCharts(data) {
         lineWidth: 1.6,
         lineStyle: LightweightCharts.LineStyle.Dashed,
         title: "纏論ZD",
+      });
+    }
+  }
+
+  // Mode F: 🏛️ SMC聰明錢 (Active FVG / Order Block / LVN Vacuum Zone)
+  const smcPlot = data.books && data.books.smc_overext;
+  if (state.toggles.smc) {
+    if (smcPlot && smcPlot.fvg) {
+      addLineUnique(smcPlot.fvg.high, {
+        color: smcPlot.fvg.type === "bull" ? "#34d399" : "#fb7185",
+        lineWidth: 1.3,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        title: "FVG上緣",
+      });
+      addLineUnique(smcPlot.fvg.low, {
+        color: smcPlot.fvg.type === "bull" ? "#34d399" : "#fb7185",
+        lineWidth: 1.3,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        title: "FVG下緣",
+      });
+    }
+    if (smcPlot && smcPlot.order_block) {
+      const obMid = (Number(smcPlot.order_block.high) + Number(smcPlot.order_block.low)) / 2;
+      addLineUnique(obMid, {
+        color: "#818cf8",
+        lineWidth: 1.6,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        title: "機構OB",
+      });
+    }
+    if (vpPlot && vpPlot.lvn) {
+      addLineUnique(vpPlot.lvn, {
+        color: "#f472b6",
+        lineWidth: 1.4,
+        lineStyle: LightweightCharts.LineStyle.Dotted,
+        title: "LVN真空",
       });
     }
   }
@@ -2303,7 +2390,8 @@ function executePaperTrade(action) {
   const qty = Math.floor(Number(document.getElementById("paperQtyInput").value || 0));
   const noteRaw = document.getElementById("paperNoteInput").value.trim() || (action === "BUY" ? "依雷達訊號試單" : "依紀律獲利/停損出場");
   const exitRule = document.getElementById("paperExitRuleInput")?.value.trim() || "";
-  const note = exitRule ? `${noteRaw}｜反轉條件：${exitRule}` : noteRaw;
+  const moodTag = document.getElementById("paperMoodSelect")?.value || "😌 冷靜依計畫";
+  const note = `[${moodTag}] ${noteRaw}` + (exitRule ? `｜反轉條件：${exitRule}` : "");
   const info = state.latestPrices[sym];
 
   if (!info || !info.price) {
@@ -2335,10 +2423,12 @@ function executePaperTrade(action) {
       showBanner("paperMsg", `持股不足！目前僅持有 ${prev ? prev.qty : 0} 股。`, true);
       return;
     }
+    const realizedPnl = (info.price - prev.avgPrice) * qty;
     state.paper.cash[cur] += amount;
     prev.qty -= qty;
     if (prev.qty <= 0) delete state.paper.holdings[sym];
     showBanner("paperMsg", `✅ 模擬賣出成功：${info.name} (${sym}) ${qty} 股 @ ${fmtMoney(info.price, cur)}`);
+    state.paper._lastRealizedPnl = realizedPnl;
   }
 
   state.paper.history.unshift({
@@ -2349,6 +2439,8 @@ function executePaperTrade(action) {
     qty,
     price: info.price,
     currency: cur,
+    mood: moodTag,
+    realizedPnl: action === "SELL" ? state.paper._lastRealizedPnl : null,
     note,
   });
   state.paper.history = state.paper.history.slice(0, 100);
@@ -2359,7 +2451,32 @@ function executePaperTrade(action) {
   renderPaperView();
 }
 
+function updatePaperPsychAlert() {
+  const alertEl = document.getElementById("paperPsychAlert");
+  if (!alertEl) return;
+  const moodVal = document.getElementById("paperMoodSelect")?.value || "";
+  const recentSells = (state.paper.history || []).filter((h) => h.action === "SELL").slice(0, 2);
+  const twoLosses =
+    recentSells.length >= 2 &&
+    recentSells.every((s) => typeof s.realizedPnl === "number" && s.realizedPnl < 0);
+
+  const msgs = [];
+  if (moodVal && !moodVal.startsWith("😌")) {
+    msgs.push(`🧠 心態警報（${moodVal}）：交易心理專家提醒，情緒驅動下單是虧損主因，建議先深呼吸 5 分鐘再確認風險計算器！`);
+  }
+  if (twoLosses) {
+    msgs.push("🛑 連虧 2 筆冷靜鎖提醒：最近連續兩筆賣出皆為虧損，請先暫停下單 10 分鐘複盤，絕不報復性加碼扳回一城！");
+  }
+  if (msgs.length) {
+    alertEl.textContent = msgs.join(" ｜ ");
+    alertEl.classList.remove("hidden");
+  } else {
+    alertEl.classList.add("hidden");
+  }
+}
+
 function renderPaperView() {
+  updatePaperPsychAlert();
   let cadHoldVal = 0;
   let twdHoldVal = 0;
   const holdingsEntries = Object.entries(state.paper.holdings);
