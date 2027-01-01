@@ -1250,6 +1250,25 @@ function renderAnalysis(data) {
   const ghostSum = document.getElementById("ghostSummaryText");
   if (ghostSum) ghostSum.textContent = cg.ghost_summary || "--";
 
+  // Price Action Context K-line Reversal Detector (Pin Bar / Engulfing / Morning-Evening Star)
+  const pa = books.price_action || {};
+  const paCtx = document.getElementById("paContextBadge");
+  if (paCtx) paCtx.textContent = pa.context_label || "--";
+  const paList = document.getElementById("paPatternsList");
+  if (paList) {
+    const pats = pa.patterns || [];
+    paList.innerHTML = pats.length
+      ? pats
+          .map(
+            (p) =>
+              `<span class="bf-chk-pill ${p.tone === "bull" ? "pass" : "warn"}">${p.name} (${p.date}) · ${p.credibility}</span>`
+          )
+          .join("")
+      : `<span class="muted-text" style="font-size:11.5px;">近 3 日無極端反轉 K 線組合</span>`;
+  }
+  const paSum = document.getElementById("paSummaryText");
+  if (paSum) paSum.textContent = pa.summary || "--";
+
   // Pre-fill Risk Position Calculator with active stock
   const rcCurrEl = document.getElementById("rcCurrLabel");
   if (rcCurrEl) {
